@@ -12,10 +12,10 @@ class StartReceiverActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
 
         if (intent.getBooleanExtra("shouldStop", false)) {
-            stopService(GattServerService.getIntent(this))
+            GattServerService.stop(this)
             Toast.makeText(this, R.string.receiver_stopped, Toast.LENGTH_SHORT).show()
         } else {
-            startService(GattServerService.getIntent(this))
+            GattServerService.start(this)
             Toast.makeText(this, R.string.receiver_started, Toast.LENGTH_SHORT).show()
         }
 

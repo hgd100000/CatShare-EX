@@ -1,11 +1,13 @@
 <resources>
-    <string name="app_name" translatable="false">CatShare</string>
+    <string name="app_name" translatable="false">CatShare EX</string>
     <string name="send">Send</string>
     <string name="discoverable">Discoverable</string>
     <string name="discoverable_desc">Others may send files to you</string>
+    <string name="direct_share_name">Show in Share Sheet</string>
+    <string name="direct_share_desc">Low-power background scan while screen is on to show nearby devices directly; pauses when screen is off</string>
     <string name="send_desc">Choose files and photos</string>
-    <string name="not_impl">This feature is under development</string>
     <string name="noti_connecting">Connecting to remote device</string>
+    <string name="waiting_bt_permission">Waiting for Bluetooth share permission…</string>
     <string name="noti_waiting">Waiting for file information</string>
     <plurals name="noti_request_desc">
         <item quantity="one">Wants to send %1$d file - %2$s</item>
@@ -14,6 +16,8 @@
     <string name="preparing_transmission">Preparing transmission</string>
     <string name="accept">Accept</string>
     <string name="reject">Reject</string>
+    <string name="open">Open</string>
+    <string name="close">Close</string>
     <string name="noti_recv_interrupted">Receiving process has been interrupted</string>
     <string name="preparing">Preparing</string>
     <plurals name="noti_complete">
@@ -25,7 +29,7 @@
         <item quantity="other">Received %d files before interruption, tap to view</item>
     </plurals>
     <string name="stop">Stop</string>
-    <string name="noti_receiver_title">CatShare Receiver Service</string>
+    <string name="noti_receiver_title">CatShare EX Receiver Service</string>
     <string name="bluetooth_disabled">Bluetooth is disabled or unavailable</string>
     <string name="receiving">Receiving</string>
     <string name="recv_ok">Received completed</string>
@@ -41,8 +45,14 @@
     <string name="send_fail">Sending interrupted</string>
     <string name="noti_send_interrupted">Sending process has been interrupted</string>
     <string name="send_ok">Sending completed</string>
+    <plurals name="noti_send_complete">
+        <item quantity="one">Sent %d file</item>
+        <item quantity="other">Sent %d files</item>
+    </plurals>
+    <string name="noti_send_complete_text">Sent text: %1$s</string>
     <string name="app_busy_toast">Executing other sending/receiving tasks</string>
     <string name="scanning_desc">Scanning for recipients</string>
+    <string name="direct_share_connecting">Connecting to selected device…</string>
     <string name="choose_recipient">Choose recipients</string>
     <string name="no_file_shared">No file shared or failed to read contents</string>
     <string name="unknown">Unknown</string>
@@ -56,9 +66,6 @@
     <string name="log_capture_failed">Failed to capture logs</string>
     <string name="capture_logs">Capture Logs</string>
     <string name="capture_logs_desc">Capture debug logs for troubleshooting</string>
-    <string name="expand_for_details">Expand this notification for details</string>
-    <string name="verbose_name">Show detailed errors</string>
-    <string name="verbose_desc">Show detailed error messages when sending or receiving fails, for troubleshooting</string>
     <string name="error_p2p_failed">Failed to create WiFi P2P connection</string>
     <string name="error_bt_failed">Bluetooth communication failed</string>
     <string name="err_recv_req_timeout">Timed out waiting for request</string>
@@ -70,4 +77,30 @@
     <string name="cancelled_by_user_remote">Transmission has been cancelled by remote device</string>
     <string name="wifi_disabled">WiFi is disabled or unavailable</string>
     <string name="auto_accept_name">Automatic Accept</string>
+    <string name="discoverable_keep_alive_desc">Keep-alive enabled, waiting for transfers</string>
+    <string name="root_check_action">Check Root &amp; MAC</string>
+    <string name="root_available">Root is available</string>
+    <string name="root_unavailable">Root unavailable or denied</string>
+    <string name="root_checking">Checking Root…</string>
+    <string name="root_mac_result">Current MAC: %1$s (%2$s)</string>
+    <string name="root_mac_empty">No usable MAC address detected</string>
+    <string name="battery_opt_title">Ignore Battery Optimization</string>
+    <string name="battery_opt_granted">Unrestricted in background</string>
+    <string name="battery_opt_desc">Tap to exempt CatShare so the system does not kill background discovery</string>
+    <string name="broadcast_brand_id">Broadcast Brand ID</string>
+    <string name="broadcast_brand_custom">Custom</string>
+    <string name="broadcast_brand_custom_label">Custom Brand ID (0-255 or 0x00-0xFF)</string>
+    <string name="broadcast_brand_custom_invalid">Invalid ID. Enter 0-255 or hex like 0x29.</string>
+    <string name="brand_unknown">Unknown (0xFF)</string>
+    <string name="brand_auto">Auto (%1$s)</string>
+    <string name="brand_auto_unknown">Unknown</string>
+    <string name="manual_mac_auto_detected_hint">System MAC detected via %1$s: %2$s (leave blank to use automatically)</string>
+    <string name="live_update_waiting">Incoming</string>
+    <string name="live_update_done">Done</string>
+    <string name="live_update_failed">Failed</string>
+    <string name="live_update_copied">Copied</string>
+    <string name="mac_access_mode">MAC Access Mode</string>
+    <string name="mac_mode_default">Default (Manual / System)</string>
+    <string name="mac_mode_shizuku">Shizuku</string>
+    <string name="mac_mode_root">Root (Magisk / KernelSU / APatch)</string>
 </resources>

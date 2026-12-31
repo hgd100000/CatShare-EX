@@ -4,10 +4,12 @@ import android.annotation.SuppressLint
 import android.app.Notification
 import android.app.PendingIntent
 import android.content.BroadcastReceiver
+import android.content.ClipData
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.ServiceInfo
+import android.net.Uri
 import android.net.wifi.p2p.WifiP2pConfig
 import android.net.wifi.p2p.WifiP2pDevice
 import android.net.wifi.p2p.WifiP2pDeviceList
@@ -20,6 +22,7 @@ import android.util.Log
 import androidx.annotation.DrawableRes
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
+import androidx.core.content.ContextCompat
 import io.ktor.http.ContentType
 import io.ktor.http.HttpStatusCode
 import io.ktor.network.tls.certificates.buildKeyStore
@@ -41,8 +44,10 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.withTimeoutOrNull
@@ -62,8 +67,9 @@ import moe.reimu.catshare.models.WebSocketMessage
 import moe.reimu.catshare.utils.BleUtils
 import moe.reimu.catshare.utils.DeviceUtils
 import moe.reimu.catshare.utils.JsonWithUnknownKeys
+import moe.reimu.catshare.utils.MacAddressProvider
 import moe.reimu.catshare.utils.NotificationUtils
-import moe.reimu.catshare.utils.ShizukuUtils
+import moe.reimu.catshare.utils.ProgressCounter
 import moe.reimu.catshare.utils.TAG
 import moe.reimu.catshare.utils.awaitWithTimeout
 import moe.reimu.catshare.utils.createGroupSuspend
@@ -78,6 +84,7 @@ import org.json.JSONObject
 import java.time.Duration
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 import kotlin.random.Random
@@ -91,11 +98,15 @@ class P2pSenderService : BaseP2pService() {
 
     override fun onBind(intent: Intent) = binder
 
+    private val serviceScope = CoroutineScope(Dispatchers.IO + SupervisorJob())
     private var groupInfoFuture = CompletableDeferred<WifiP2pGroup>()
 
-    private val currentTaskLock = Object()
+    private val currentTaskLock = Any()
     private var currentJob: Job? = null
     private var curreentTaskId: Int? = null
+    private val cancelRequested = AtomicBoolean(false)
+    @Volatile
+    private var activeHttpServer: io.ktor.server.engine.EmbeddedServer<*, *>? = null
 
     private lateinit var notificationManager: NotificationManagerCompat
 
@@ -198,12 +209,7 @@ class P2pSenderService : BaseP2pService() {
         val wsCloseFuture = CompletableDeferred<Unit>()
 
         val httpServer = embeddedServer(Netty, configure = {
-            val keyStore = buildKeyStore {
-                certificate("sampleAlias") {
-                    password = "foobar"
-                    domains = listOf("127.0.0.1", "0.0.0.0", "localhost")
-                }
-            }
+            val keyStore = getOrCreateKeyStore()
 
             sslConnector(keyStore = keyStore,
                 keyAlias = "sampleAlias",
@@ -262,9 +268,13 @@ class P2pSenderService : BaseP2pService() {
                             }
                         } catch (e: Throwable) {
                             Log.e(TAG, "WebSocket failed", e)
-                            throw e
+                            statusFuture.complete(Pair(-1, "ws closed: ${e.message}"))
                         } finally {
-                            outgoing.close()
+                            // If receiver disconnected before completing transfer, unblock sender immediately
+                            if (!transferCompleteFuture.isCompleted) {
+                                statusFuture.complete(Pair(3, "user refuse"))
+                            }
+                            runCatching { outgoing.close() }
                         }
                     }
 
@@ -307,59 +317,70 @@ class P2pSenderService : BaseP2pService() {
                     }
 
                     var processedSize = 0L
-                    var lastProgressUpdate = 0L
+                    val progress = ProgressCounter(totalSize) { total, processed ->
+                        updateNotification(
+                            createProgressNotification(
+                                task.id,
+                                task.device.name,
+                                total,
+                                processed
+                            )
+                        )
+                    }
 
-                    call.respondOutputStream(ContentType.Application.Zip, HttpStatusCode.OK) {
-                        val cr = contentResolver
-                        ZipOutputStream(this).use { zo ->
-                            if (sharedTextContent != null) {
-                                zo.putNextEntry(ZipEntry("0/sharedText.txt"))
-                                zo.write(sharedTextContent.toByteArray(Charsets.UTF_8))
-                                zo.closeEntry()
-                                return@use
-                            }
-
-                            for ((i, rf) in task.files.withIndex()) {
-                                cr.openInputStream(rf.uri)!!.use { ist ->
-                                    zo.putNextEntry(ZipEntry("$i/${rf.name}"))
-
-                                    val buffer = ByteArray(1024 * 1024 * 4)
-                                    while (true) {
-                                        val readLen = ist.read(buffer)
-                                        if (readLen == -1) {
-                                            break
-                                        }
-                                        zo.write(buffer, 0, readLen)
-                                        processedSize += readLen.toLong()
-
-                                        // Update progress if needed
-                                        val now = System.nanoTime()
-                                        val elapsed = TimeUnit.SECONDS.convert(
-                                            now - lastProgressUpdate, TimeUnit.NANOSECONDS
-                                        )
-                                        if (elapsed > 1) {
-                                            updateNotification(
-                                                createProgressNotification(
-                                                    task.id,
-                                                    task.device.name,
-                                                    totalSize,
-                                                    processedSize
-                                                )
-                                            )
-                                            lastProgressUpdate = now
-                                        }
-                                    }
-
+                    try {
+                        call.respondOutputStream(ContentType.Application.Zip, HttpStatusCode.OK) {
+                            val cr = contentResolver
+                            ZipOutputStream(this).use { zo ->
+                                if (sharedTextContent != null) {
+                                    zo.putNextEntry(ZipEntry("0/sharedText.txt"))
+                                    zo.write(sharedTextContent.toByteArray(Charsets.UTF_8))
                                     zo.closeEntry()
+                                    return@use
+                                }
+
+                                val buffer = ByteArray(256 * 1024)
+                                for ((i, rf) in task.files.withIndex()) {
+                                    val ist = try {
+                                        cr.openInputStream(rf.uri)
+                                    } catch (e: Exception) {
+                                        Log.e(TAG, "Failed to open input stream for ${rf.uri}", e)
+                                        throw e
+                                    } ?: throw IllegalStateException("Input stream is null for ${rf.uri}")
+                                    ist.use { input ->
+                                        zo.putNextEntry(ZipEntry("$i/${rf.name}"))
+
+                                        while (true) {
+                                            if (cancelRequested.get() || !coroutineContext.isActive) {
+                                                throw CancelledByUserException(false)
+                                            }
+                                            val readLen = input.read(buffer)
+                                            if (readLen == -1) {
+                                                break
+                                            }
+                                            zo.write(buffer, 0, readLen)
+                                            processedSize += readLen.toLong()
+                                            progress.update(processedSize)
+                                        }
+
+                                        zo.closeEntry()
+                                    }
                                 }
                             }
+                            transferCompleteFuture.complete(Unit)
                         }
-                        transferCompleteFuture.complete(Unit)
+                    } catch (e: Throwable) {
+                        Log.w(TAG, "Download stream aborted: ${e.message}")
+                        if (!transferCompleteFuture.isCompleted) {
+                            statusFuture.complete(Pair(3, "user refuse"))
+                        }
+                        throw e
                     }
                 }
             }
         }
 
+        activeHttpServer = httpServer
         try {
             httpServer.start()
             val serverPort = httpServer.engine.resolvedConnectors().first().port
@@ -391,29 +412,83 @@ class P2pSenderService : BaseP2pService() {
                     R.string.error_p2p_failed
                 )
 
-                val p2pMac = ShizukuUtils.getP2pDeviceAddress(
+                val macRes = MacAddressProvider.getP2pDeviceAddress(
                     this@P2pSenderService, p2pManager, p2pChannel
-                ) ?: "02:00:00:00:00:00"
-                Log.d(TAG, "Advertised local MAC address: $p2pMac")
+                )
+                val p2pMac = macRes.address ?: "02:00:00:00:00:00"
+                Log.d(TAG, "Advertised local MAC address: $p2pMac (source=${macRes.source})")
 
                 withTimeoutReason(
-                    Duration.ofSeconds(10),
+                    Duration.ofSeconds(35),
                     "BLE operations",
                     R.string.error_bt_failed
                 ) {
                     var gBleClient: ClientBleGatt? = null
                     try {
-                        val bleClient = ClientBleGatt.connect(
-                            this@P2pSenderService,
-                            RealServerDevice(task.device.device),
-                            this@withTimeoutReason,
-                        )
-                        gBleClient = bleClient
+                        var bleClient: ClientBleGatt? = null
+                        for (attempt in 1..3) {
+                            val candidate = ClientBleGatt.connect(
+                                this@P2pSenderService,
+                                RealServerDevice(task.device.device),
+                                this@withTimeoutReason,
+                            )
+                            if (candidate.isConnected) {
+                                bleClient = candidate
+                                gBleClient = candidate
+                                break
+                            }
+                            Log.w(TAG, "BLE connect failed (attempt $attempt/3, likely GATT_ERROR 133), retrying...")
+                            runCatching { candidate.close() }
+                            if (attempt < 3) {
+                                delay(500)
+                            }
+                        }
+                        if (bleClient == null) {
+                            throw IllegalStateException("BLE connect failed after 3 attempts")
+                        }
 
                         bleClient.requestMtu(512)
-                        val services = bleClient.discoverServices()
-                        val p2pService = services.findService(BleUtils.SERVICE_UUID)
-                            ?: throw IllegalStateException("BLE service not found")
+                        val isColorOsFamily = "${android.os.Build.MANUFACTURER} ${android.os.Build.BRAND}"
+                            .lowercase()
+                            .let { "oneplus" in it || "oppo" in it || "realme" in it }
+                        var showedPermHint = false
+                        val permHintJob = if (isColorOsFamily) {
+                            launch {
+                                delay(1_500L)
+                                showedPermHint = true
+                                updateNotification(
+                                    createPendingNotification(
+                                        task.id,
+                                        task.device.name,
+                                        getString(R.string.waiting_bt_permission)
+                                    )
+                                )
+                            }
+                        } else {
+                            null
+                        }
+                        var p2pService = try {
+                            var svc = bleClient.discoverServices().findService(BleUtils.SERVICE_UUID)
+                            var retryCount = 0
+                            while (svc == null && retryCount < 25) {
+                                if (!bleClient.isConnected) {
+                                    throw IllegalStateException("BLE disconnected while waiting for permission")
+                                }
+                                retryCount += 1
+                                Log.w(TAG, "BLE service 00009955 not found yet (retry #$retryCount/25), waiting for permission grant...")
+                                delay(1000)
+                                svc = bleClient.discoverServices().findService(BleUtils.SERVICE_UUID)
+                            }
+                            svc
+                        } finally {
+                            permHintJob?.cancel()
+                            if (showedPermHint) {
+                                updateNotification(createPendingNotification(task.id, task.device.name))
+                            }
+                        }
+                        if (p2pService == null) {
+                            throw IllegalStateException("BLE service not found")
+                        }
                         val deviceInfoChar =
                             p2pService.findCharacteristic(BleUtils.CHAR_STATUS_UUID)
                                 ?: throw IllegalStateException("BLE device info char not found")
@@ -499,8 +574,9 @@ class P2pSenderService : BaseP2pService() {
                 }
             }
         } finally {
+            activeHttpServer = null
             wsCloseFuture.complete(Unit)
-            httpServer.stop(1000, 1000)
+            runCatching { httpServer.stop(100, 300) }
         }
     }
 
@@ -508,48 +584,77 @@ class P2pSenderService : BaseP2pService() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         super.onStartCommand(intent, flags, startId)
 
-        if (intent == null) {
+        @Suppress("DEPRECATION")
+        val task = intent?.getParcelableExtra<TaskInfo>("task")
+        if (task == null) {
+            if (currentJob == null) {
+                startForeground(
+                    NotificationUtils.SENDER_FG_ID,
+                    createPendingNotification(0, ""),
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
+                )
+                stopForeground(STOP_FOREGROUND_REMOVE)
+                stopSelf()
+            }
             return START_NOT_STICKY
         }
 
         if (!MyApplication.getInstance().setBusy()) {
             Log.i(TAG, "Application is busy, skipping")
             NotificationUtils.showBusyToast(this)
-            return START_NOT_STICKY
-        }
-
-        @Suppress("DEPRECATION") val task = intent.getParcelableExtra<TaskInfo>("task") ?: return START_NOT_STICKY
-        val job = CoroutineScope(Dispatchers.IO + SupervisorJob()).launch {
-            try {
+            if (currentJob == null) {
                 startForeground(
                     NotificationUtils.SENDER_FG_ID,
                     createPendingNotification(task.id, task.device.name),
                     ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
                 )
+                stopForeground(STOP_FOREGROUND_REMOVE)
+                stopSelf()
+            }
+            return START_NOT_STICKY
+        }
+
+        cancelRequested.set(false)
+        // Must call startForeground() synchronously on main thread to avoid ForegroundServiceDidNotStartInTimeException
+        startForeground(
+            NotificationUtils.SENDER_FG_ID,
+            createPendingNotification(task.id, task.device.name),
+            ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
+        )
+
+        val job = serviceScope.launch {
+            try {
                 runTask(task)
+                // Allow ColorOS / Android 16 ProgressStyle bar animation to finish reaching 100%
+                if (task.files.any { it.textContent == null }) {
+                    delay(700L)
+                }
                 notificationManager.notify(
-                    Random.nextInt(),
-                    createCompletedNotification(task.device.name)
+                    NotificationUtils.SENDER_FG_ID,
+                    createCompletedNotification(task)
                 )
             } catch (e: CancelledByUserException) {
                 Log.i(TAG, "Cancelled by user")
                 notificationManager.notify(
-                    Random.nextInt(),
+                    NotificationUtils.SENDER_FG_ID,
                     createFailedNotification(task.device.name, e)
                 )
             } catch (e: Throwable) {
                 Log.e(TAG, "Failed to process task", e)
                 notificationManager.notify(
-                    Random.nextInt(),
+                    NotificationUtils.SENDER_FG_ID,
                     createFailedNotification(task.device.name, e)
                 )
             } finally {
-                stopForeground(STOP_FOREGROUND_REMOVE)
+                // Detach instead of remove so the terminal Live Update on SENDER_FG_ID stays visible
+                // and auto-dismisses after setTimeoutAfter(8_000L).
+                stopForeground(STOP_FOREGROUND_DETACH)
                 MyApplication.getInstance().clearBusy()
                 synchronized(currentTaskLock) {
                     curreentTaskId = null
                     currentJob = null
                 }
+                stopSelf()
             }
         }
 
@@ -564,7 +669,15 @@ class P2pSenderService : BaseP2pService() {
     fun cancel(taskId: Int) {
         synchronized(currentTaskLock) {
             if (curreentTaskId == taskId) {
+                Log.i(TAG, "Cancelling send taskId=$taskId")
+                cancelRequested.set(true)
                 currentJob?.cancel(CancelledByUserException(false))
+                val server = activeHttpServer
+                if (server != null) {
+                    serviceScope.launch {
+                        runCatching { server.stop(0, 100) }
+                    }
+                }
             }
         }
     }
@@ -582,18 +695,25 @@ class P2pSenderService : BaseP2pService() {
         PendingIntent.getBroadcast(
             this,
             taskId,
-            Intent(ACTION_CANCEL_SENDING).putExtra("taskId", taskId),
+            Intent(ACTION_CANCEL_SENDING).setPackage(packageName).putExtra("taskId", taskId),
             PendingIntent.FLAG_IMMUTABLE
         )
     ).build()
 
-    private fun createPendingNotification(taskId: Int, targetName: String) =
-        createNotificationBuilder(R.drawable.ic_upload_file)
-            .setSubText(targetName)
-            .setContentTitle(getString(R.string.preparing_transmission))
-            .setContentText(getString(R.string.noti_connecting))
-            .addAction(createCancelSendingAction(taskId))
-            .setOngoing(true).build()
+    private fun createPendingNotification(
+        taskId: Int,
+        targetName: String,
+        contentText: String = getString(R.string.noti_connecting)
+    ) =
+        NotificationUtils.applyLiveUpdateProgress(
+            createNotificationBuilder(R.drawable.ic_upload_file)
+                .setSubText(targetName)
+                .setContentTitle(getString(R.string.preparing_transmission))
+                .setContentText(contentText)
+                .addAction(createCancelSendingAction(taskId)),
+            progressPercent = null,
+            shortCriticalText = getString(R.string.sending)
+        ).build()
 
     private fun createProgressNotification(
         taskId: Int,
@@ -606,31 +726,28 @@ class P2pSenderService : BaseP2pService() {
             .setSubText(targetName)
             .addAction(createCancelSendingAction(taskId))
             .setOnlyAlertOnce(true)
-            .setOngoing(true)
 
-        val progress = 100.0 * (processedSize.toDouble() / totalSize.toDouble())
-        n.setProgress(100, progress.toInt(), false)
-
+        val progress = if (totalSize > 0L) {
+            ((100.0 * processedSize.toDouble()) / totalSize.toDouble()).toInt().coerceIn(0, 100)
+        } else {
+            0
+        }
         val f1 = Formatter.formatShortFileSize(this, processedSize)
         val f2 = Formatter.formatShortFileSize(this, totalSize)
-        n.setContentText("$f1 / $f2 | ${progress.toInt()}%")
+        n.setContentText("$f1 / $f2 | $progress%")
 
-        return n.build()
+        return NotificationUtils.applyLiveUpdateProgress(
+            n,
+            progressPercent = progress,
+            shortCriticalText = "$progress%"
+        ).build()
     }
 
     private fun createFailedNotification(targetName: String, exception: Throwable?): Notification {
-        if (AppSettings(this).verbose && exception != null) {
-            return createNotificationBuilder(R.drawable.ic_warning)
-                .setContentTitle(getString(R.string.send_fail))
-                .setSubText(targetName)
-                .setContentText(getString(R.string.expand_for_details))
-                .setStyle(NotificationCompat.BigTextStyle().bigText(exception.stackTraceToString()))
-                .setAutoCancel(true)
-                .build()
-        }
-        return createNotificationBuilder(R.drawable.ic_warning)
+        val builder = createNotificationBuilder(R.drawable.ic_warning)
             .setContentTitle(getString(R.string.send_fail))
             .setSubText(targetName)
+            .setLargeIcon(NotificationUtils.getStatusBadgeBitmap(this, R.drawable.ic_warning, 0xFFD32F2F.toInt()))
             .setContentText(
                 if (exception != null && exception is ExceptionWithMessage) {
                     exception.getMessage(this)
@@ -644,20 +761,43 @@ class P2pSenderService : BaseP2pService() {
                     getString(R.string.noti_send_interrupted)
                 }
             )
-            .setAutoCancel(true)
-            .build()
+        NotificationUtils.attachDismissOnTap(this, builder, NotificationUtils.SENDER_FG_ID)
+        return NotificationUtils.applyLiveUpdateStatus(
+            builder,
+            shortCriticalText = getString(R.string.live_update_failed)
+        ).build()
     }
 
-    private fun createCompletedNotification(targetName: String) =
-        createNotificationBuilder(R.drawable.ic_done)
+    private fun createCompletedNotification(task: TaskInfo): Notification {
+        val contentText = when {
+            task.files.size == 1 && task.files[0].textContent != null ->
+                getString(R.string.noti_send_complete_text, task.files[0].textContent)
+            task.files.size == 1 && task.files[0].name.isNotBlank() ->
+                task.files[0].name
+            else ->
+                resources.getQuantityString(R.plurals.noti_send_complete, task.files.size, task.files.size)
+        }
+        val builder = createNotificationBuilder(R.drawable.ic_done)
             .setContentTitle(getString(R.string.send_ok))
-            .setSubText(targetName)
-            .setAutoCancel(true)
-            .build()
+            .setSubText(task.device.name)
+            .setContentText(contentText)
+            .setLargeIcon(NotificationUtils.getStatusBadgeBitmap(this, R.drawable.ic_done, 0xFF2E7D32.toInt()))
+        NotificationUtils.attachDismissOnTap(this, builder, NotificationUtils.SENDER_FG_ID)
+        return NotificationUtils.applyLiveUpdateStatus(
+            builder,
+            shortCriticalText = getString(R.string.live_update_done)
+        ).build()
+    }
 
     @SuppressLint("MissingPermission")
     private fun updateNotification(n: Notification) {
         notificationManager.notify(NotificationUtils.SENDER_FG_ID, n)
+    }
+
+    override fun onDestroy() {
+        super.onDestroy()
+        serviceScope.cancel()
+        runCatching { unregisterReceiver(internalReceiver) }
     }
 
     companion object {
@@ -665,9 +805,34 @@ class P2pSenderService : BaseP2pService() {
 
         private const val ACTION_CANCEL_SENDING = "${BuildConfig.APPLICATION_ID}.CANCEL_SENDING"
 
+        @Volatile
+        private var cachedKeyStore: java.security.KeyStore? = null
+        private val keyStoreLock = Any()
+
+        private fun getOrCreateKeyStore(): java.security.KeyStore {
+            cachedKeyStore?.let { return it }
+            return synchronized(keyStoreLock) {
+                cachedKeyStore ?: buildKeyStore {
+                    certificate("sampleAlias") {
+                        password = "foobar"
+                        domains = listOf("127.0.0.1", "0.0.0.0", "localhost")
+                    }
+                }.also { cachedKeyStore = it }
+            }
+        }
+
         fun getIntent(context: Context, task: TaskInfo): Intent {
             return Intent(context, P2pSenderService::class.java).apply {
                 putExtra("task", task)
+                val uris = task.files.map { it.uri }.filter { it != Uri.EMPTY }
+                if (uris.isNotEmpty()) {
+                    clipData = ClipData.newRawUri("Shared Files", uris.first()).apply {
+                        for (i in 1 until uris.size) {
+                            addItem(ClipData.Item(uris[i]))
+                        }
+                    }
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                }
             }
         }
 
@@ -676,7 +841,7 @@ class P2pSenderService : BaseP2pService() {
                 NotificationUtils.showBusyToast(context)
                 return false
             }
-            context.startService(getIntent(context, task))
+            ContextCompat.startForegroundService(context, getIntent(context, task))
             return true
         }
     }

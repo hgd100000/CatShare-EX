@@ -17,32 +17,44 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContract
 import androidx.activity.result.launch
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Share
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -54,23 +66,50 @@ import androidx.core.content.ContextCompat
 import moe.reimu.catshare.services.GattServerService
 import moe.reimu.catshare.ui.DefaultCard
 import moe.reimu.catshare.ui.theme.CatShareTheme
+import moe.reimu.catshare.utils.BleDiscoveryManager
+import moe.reimu.catshare.utils.DirectShareHelper
 import moe.reimu.catshare.utils.ServiceState
 import moe.reimu.catshare.utils.TAG
+import moe.reimu.catshare.utils.checkBluetoothPermissions
 import moe.reimu.catshare.utils.registerInternalBroadcastReceiver
-import rikka.shizuku.Shizuku
 import java.util.ArrayList
 
 class MainActivity : ComponentActivity() {
+    private var pendingDirectSendSenderId by mutableStateOf<String?>(null)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
         checkAndRequestPermissions()
+        handleDirectSendIntent(intent)
 
         enableEdgeToEdge()
         setContent {
             CatShareTheme {
-                MainActivityContent()
+                MainActivityContent(
+                    directSendSenderId = pendingDirectSendSenderId,
+                    onDirectSendConsumed = { pendingDirectSendSenderId = null }
+                )
             }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleDirectSendIntent(intent)
+    }
+
+    private fun handleDirectSendIntent(intent: Intent?) {
+        val fromExtra = intent?.getStringExtra(DirectShareHelper.EXTRA_DIRECT_SEND_SENDER_ID)
+        val fromUri = intent?.data
+            ?.takeIf { it.scheme == "catshare" && it.host == "send" }
+            ?.lastPathSegment
+        val senderId = fromExtra?.takeIf { it.isNotEmpty() } ?: fromUri?.takeIf { it.isNotEmpty() }
+        if (senderId != null) {
+            pendingDirectSendSenderId = senderId
+            intent?.removeExtra(DirectShareHelper.EXTRA_DIRECT_SEND_SENDER_ID)
+            if (fromUri != null) intent.data = null
         }
     }
 
@@ -136,74 +175,107 @@ class MainActivity : ComponentActivity() {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun MainActivityContent() {
-    var checked by remember { mutableStateOf(false) }
+fun MainActivityContent(
+    directSendSenderId: String? = null,
+    onDirectSendConsumed: () -> Unit = {}
+) {
+    val intentOverride by ServiceState.discoverableEnabled.collectAsState()
     val listState = rememberLazyListState()
 
     val context = LocalContext.current
-    DisposableEffect(context) {
-        val receiver = object : BroadcastReceiver() {
-            override fun onReceive(context: Context, intent: Intent) {
-                if (intent.action == ServiceState.ACTION_UPDATE_RECEIVER_STATE) {
-                    checked = intent.getBooleanExtra("isRunning", false)
-                }
-            }
-        }
+    val settings = remember(context) { AppSettings(context) }
 
-        context.registerInternalBroadcastReceiver(
-            receiver,
-            IntentFilter(ServiceState.ACTION_UPDATE_RECEIVER_STATE),
-        )
+    var discoverableChecked by remember { mutableStateOf(settings.discoverableEnabled) }
+    LaunchedEffect(intentOverride) {
+        if (intentOverride != null) {
+            discoverableChecked = intentOverride!!
+        }
+    }
+
+    LifecycleResumeEffect(context) {
+        val persisted = settings.discoverableEnabled
+        discoverableChecked = persisted
+        ServiceState.setDiscoverableIntent(persisted)
         context.sendBroadcast(ServiceState.getQueryIntent())
+        if (persisted && !ServiceState.isReceiverRunning.value && context.checkBluetoothPermissions()) {
+            GattServerService.start(context)
+        }
+        BleDiscoveryManager.reconcile(context)
+        onPauseOrDispose { }
+    }
 
-        onDispose {
-            context.unregisterReceiver(receiver)
+    var directShareEnabled by remember { mutableStateOf(settings.directShareEnabled) }
+    var autoAccept by remember { mutableStateOf(settings.autoAccept) }
+    var brandPreset by remember { mutableStateOf(settings.broadcastBrandPreset) }
+    var customBrandInput by remember {
+        mutableStateOf(String.format("0x%02X", settings.customBroadcastBrandId))
+    }
+    var brandMenuExpanded by remember { mutableStateOf(false) }
+
+    val customBrandError = brandPreset == AppSettings.BRAND_CUSTOM &&
+        AppSettings.parseBrandId(customBrandInput) == null
+
+    val detectedBrand = remember { AppSettings.detectDeviceBrand() }
+    val detectedBrandLabel = remember(context, detectedBrand) {
+        val name = detectedBrand.label ?: context.getString(R.string.brand_auto_unknown)
+        context.getString(R.string.brand_auto, String.format("%s · 0x%02X", name, detectedBrand.id))
+    }
+
+    val brandOptions = remember(context, detectedBrandLabel) {
+        listOf(
+            AppSettings.BRAND_AUTO to detectedBrandLabel,
+            AppSettings.BRAND_UNKNOWN to context.getString(R.string.brand_unknown),
+            AppSettings.BRAND_ONEPLUS to "OnePlus (0x2A / 42)",
+            AppSettings.BRAND_OPPO to "OPPO (0x0A / 10)",
+            AppSettings.BRAND_REALME to "realme (0x0B / 11)",
+            AppSettings.BRAND_VIVO to "vivo (0x14 / 20)",
+            AppSettings.BRAND_XIAOMI to "Xiaomi (0x1E / 30)",
+            AppSettings.BRAND_MEIZU to "Meizu (0x32 / 50)",
+            AppSettings.BRAND_SAMSUNG to "Samsung (0x46 / 70)",
+            AppSettings.BRAND_LENOVO to "Lenovo (0x64 / 100)",
+            AppSettings.BRAND_CUSTOM to context.getString(R.string.broadcast_brand_custom),
+        )
+    }
+    val selectedBrandLabel = brandOptions.firstOrNull { it.first == brandPreset }?.second
+        ?: detectedBrandLabel
+
+    fun notifyRefreshAdv() {
+        if (ServiceState.isReceiverRunning.value) {
+            context.sendBroadcast(ServiceState.getRefreshAdvIntent())
         }
     }
 
-    val localMacAddressGranted = remember {
-        context.checkSelfPermission("android.permission.LOCAL_MAC_ADDRESS") == PackageManager.PERMISSION_GRANTED
+    DisposableEffect(context) {
+        context.sendBroadcast(ServiceState.getQueryIntent())
+        onDispose { }
     }
 
-    var shizukuGranted by remember {
-        mutableStateOf(false)
-    }
-
-    var shizukuAvailable by remember {
-        mutableStateOf(false)
-    }
-
-    DisposableEffect(Unit) {
-        val permissionListener = Shizuku.OnRequestPermissionResultListener { _, grantResult ->
-            Log.d(TAG, "Shizuku grant result: $grantResult")
-            shizukuGranted = grantResult == PackageManager.PERMISSION_GRANTED
-        }
-
-        val binderRecvListener = Shizuku.OnBinderReceivedListener {
-            shizukuAvailable = true
-            shizukuGranted = Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED
-        }
-
-        val binderDeadReceiver = Shizuku.OnBinderDeadListener {
-            shizukuAvailable = false
-        }
-
-        Shizuku.addRequestPermissionResultListener(permissionListener)
-        Shizuku.addBinderReceivedListenerSticky(binderRecvListener)
-        Shizuku.addBinderDeadListener(binderDeadReceiver)
-
-        onDispose {
-            Shizuku.removeRequestPermissionResultListener(permissionListener)
-            Shizuku.removeBinderReceivedListener(binderRecvListener)
-            Shizuku.removeBinderDeadListener(binderDeadReceiver)
-        }
-    }
+    var activeTargetSenderId by rememberSaveable { mutableStateOf<String?>(null) }
 
     val pickFilesLauncher = rememberLauncherForActivityResult(ChooseFilesContract()) { pickedUris ->
+        val targetId = activeTargetSenderId
+        activeTargetSenderId = null
         if (pickedUris.isNotEmpty()) {
             val intent = Intent(context, ShareActivity::class.java)
                 .putParcelableArrayListExtra(Intent.EXTRA_STREAM, ArrayList(pickedUris))
+            if (!targetId.isNullOrEmpty()) {
+                intent.putExtra(
+                    Intent.EXTRA_SHORTCUT_ID,
+                    "${DirectShareHelper.SHORTCUT_ID_PREFIX}$targetId"
+                )
+            }
             context.startActivity(intent)
+            if (!targetId.isNullOrEmpty()) {
+                (context as? ComponentActivity)?.finish()
+            }
+        }
+    }
+
+    LaunchedEffect(directSendSenderId) {
+        if (!directSendSenderId.isNullOrEmpty()) {
+            activeTargetSenderId = directSendSenderId
+            onDirectSendConsumed()
+            pickFilesLauncher.launch()
         }
     }
 
@@ -263,7 +335,8 @@ fun MainActivityContent() {
                                 text = stringResource(R.string.discoverable_desc),
                             )
                         }
-                        Switch(checked = checked, onCheckedChange = {
+                        Switch(checked = discoverableChecked, onCheckedChange = {
+                            discoverableChecked = it
                             if (it) {
                                 GattServerService.start(context)
                             } else {
@@ -274,47 +347,121 @@ fun MainActivityContent() {
                 }
             }
 
-            if (!localMacAddressGranted) {
-                item {
-                    DefaultCard(onClick = {
-                        if (!shizukuGranted) {
-                            try {
-                                Shizuku.requestPermission(0)
-                            } catch (e: Throwable) {
-                                e.printStackTrace()
+            item {
+                DefaultCard {
+                    Row(
+                        modifier = Modifier.padding(16.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                            Text(
+                                text = stringResource(R.string.direct_share_name),
+                                style = MaterialTheme.typography.titleMedium,
+                            )
+                            Text(
+                                text = stringResource(R.string.direct_share_desc),
+                                style = MaterialTheme.typography.bodySmall,
+                            )
+                        }
+                        Switch(checked = directShareEnabled, onCheckedChange = {
+                            directShareEnabled = it
+                            settings.directShareEnabled = it
+                            if (ServiceState.isReceiverRunning.value) {
+                                context.sendBroadcast(ServiceState.getRefreshDiscoveryIntent(context))
+                            } else if (!it) {
+                                BleDiscoveryManager.setBackgroundScanning(context, false, clearOnDisable = true)
+                            }
+                        })
+                    }
+                }
+            }
+            item {
+                DefaultCard {
+                    Row(
+                        modifier = Modifier.padding(16.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                            Text(
+                                text = stringResource(R.string.auto_accept_name),
+                                style = MaterialTheme.typography.titleMedium,
+                            )
+                        }
+                        Switch(checked = autoAccept, onCheckedChange = {
+                            autoAccept = it
+                            settings.autoAccept = it
+                        })
+                    }
+                }
+            }
+            item {
+                DefaultCard {
+                    Column(modifier = Modifier.padding(16.dp)) {
+                        Box(modifier = Modifier.fillMaxWidth()) {
+                            OutlinedTextField(
+                                value = selectedBrandLabel,
+                                onValueChange = {},
+                                readOnly = true,
+                                label = { Text(stringResource(R.string.broadcast_brand_id)) },
+                                trailingIcon = {
+                                    Icon(
+                                        imageVector = Icons.Filled.ArrowDropDown,
+                                        contentDescription = null
+                                    )
+                                },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable { brandMenuExpanded = true },
+                                enabled = false,
+                                colors = androidx.compose.material3.OutlinedTextFieldDefaults.colors(
+                                    disabledTextColor = MaterialTheme.colorScheme.onSurface,
+                                    disabledBorderColor = MaterialTheme.colorScheme.outline,
+                                    disabledLabelColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    disabledTrailingIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            )
+                            DropdownMenu(
+                                expanded = brandMenuExpanded,
+                                onDismissRequest = { brandMenuExpanded = false }
+                            ) {
+                                brandOptions.forEach { (key, label) ->
+                                    DropdownMenuItem(
+                                        text = { Text(label) },
+                                        onClick = {
+                                            brandMenuExpanded = false
+                                            brandPreset = key
+                                            settings.broadcastBrandPreset = key
+                                            if (key != AppSettings.BRAND_CUSTOM) {
+                                                notifyRefreshAdv()
+                                            }
+                                        }
+                                    )
+                                }
                             }
                         }
-                    }) {
-                        Row(
-                            modifier = Modifier.padding(16.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            MyIcon(
-                                if (shizukuAvailable && shizukuGranted) {
-                                    ImageVector.vectorResource(R.drawable.ic_done)
-                                } else {
-                                    ImageVector.vectorResource(R.drawable.ic_close)
-                                }
+
+                        AnimatedVisibility(visible = brandPreset == AppSettings.BRAND_CUSTOM) {
+                            OutlinedTextField(
+                                value = customBrandInput,
+                                onValueChange = { input ->
+                                    customBrandInput = input
+                                    AppSettings.parseBrandId(input)?.let { parsed ->
+                                        settings.customBroadcastBrandId = parsed
+                                        notifyRefreshAdv()
+                                    }
+                                },
+                                label = { Text(stringResource(R.string.broadcast_brand_custom_label)) },
+                                singleLine = true,
+                                isError = customBrandError,
+                                supportingText = {
+                                    if (customBrandError) {
+                                        Text(stringResource(R.string.broadcast_brand_custom_invalid))
+                                    }
+                                },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(top = 12.dp)
                             )
-                            Column {
-                                Text(
-                                    text = stringResource(
-                                        if (shizukuAvailable) {
-                                            if (shizukuGranted) {
-                                                R.string.shizuku_available
-                                            } else {
-                                                R.string.shizuku_not_granted
-                                            }
-                                        } else {
-                                            R.string.shizuku_unavailable
-                                        }
-                                    ),
-                                    style = MaterialTheme.typography.titleMedium,
-                                )
-                                Text(
-                                    text = stringResource(R.string.shizuku_desc),
-                                )
-                            }
                         }
                     }
                 }

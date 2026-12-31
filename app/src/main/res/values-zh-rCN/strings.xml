@@ -3,9 +3,11 @@
     <string name="send">发送</string>
     <string name="discoverable">可见</string>
     <string name="discoverable_desc">其他用户可向您发送文件</string>
+    <string name="direct_share_name">在分享面板显示设备</string>
+    <string name="direct_share_desc">亮屏时低功耗扫描并展示在系统一级分享菜单，息屏自动暂停</string>
     <string name="send_desc">选择文件或照片</string>
-    <string name="not_impl">此功能尚未完成开发</string>
     <string name="noti_connecting">正在连接至对端设备</string>
+    <string name="waiting_bt_permission">请在系统弹窗中允许互传权限…</string>
     <string name="noti_waiting">正在等待文件信息</string>
     <plurals name="noti_request_desc">
         <item quantity="other">请求发送 %1$d 个文件 - %2$s</item>
@@ -13,6 +15,8 @@
     <string name="preparing_transmission">准备文件传输</string>
     <string name="accept">接受</string>
     <string name="reject">拒绝</string>
+    <string name="open">打开</string>
+    <string name="close">关闭</string>
     <string name="noti_recv_interrupted">文件接收已中断</string>
     <string name="preparing">正在准备</string>
     <plurals name="noti_complete">
@@ -22,7 +26,7 @@
         <item quantity="other">传输中断，接收到 %d 个文件，点击查看</item>
     </plurals>
     <string name="stop">停止</string>
-    <string name="noti_receiver_title">CatShare 接收服务</string>
+    <string name="noti_receiver_title">CatShare EX 接收服务</string>
     <string name="bluetooth_disabled">蓝牙已关闭或不可用</string>
     <string name="receiving">正在接收</string>
     <string name="recv_ok">接收完成</string>
@@ -38,8 +42,13 @@
     <string name="send_fail">发送中断</string>
     <string name="noti_send_interrupted">文件发送已中断</string>
     <string name="send_ok">发送完成</string>
+    <plurals name="noti_send_complete">
+        <item quantity="other">已发送 %d 个文件</item>
+    </plurals>
+    <string name="noti_send_complete_text">已发送文本：%1$s</string>
     <string name="app_busy_toast">正在进行其他发送/接收任务</string>
     <string name="scanning_desc">正在扫描接收者，请对方开启互传功能。</string>
+    <string name="direct_share_connecting">正在连接所选设备…</string>
     <string name="choose_recipient">选择接收者</string>
     <string name="no_file_shared">分享内容为空或无法读取</string>
     <string name="unknown">未知</string>
@@ -53,9 +62,6 @@
     <string name="log_capture_failed">日志获取失败</string>
     <string name="capture_logs">捕获日志</string>
     <string name="capture_logs_desc">捕获调试日志以排查问题</string>
-    <string name="expand_for_details">展开此通知以查看详细信息</string>
-    <string name="verbose_name">显示详细错误信息</string>
-    <string name="verbose_desc">在发送或接受失败时显示详细错误信息，用于排查问题</string>
     <string name="error_p2p_failed">点对点连接建立失败</string>
     <string name="error_bt_failed">蓝牙通信失败</string>
     <string name="err_recv_req_timeout">等待发送请求超时</string>
@@ -67,4 +73,30 @@
     <string name="cancelled_by_user_remote">传输已被对端设备取消</string>
     <string name="wifi_disabled">WiFi 已关闭或不可用</string>
     <string name="auto_accept_name">自动接收</string>
+    <string name="discoverable_keep_alive_desc">常驻后台运行中，等待接收文件</string>
+    <string name="root_check_action">检测 Root 与 MAC</string>
+    <string name="root_available">Root 可用</string>
+    <string name="root_unavailable">Root 不可用或未授权</string>
+    <string name="root_checking">正在检测 Root…</string>
+    <string name="root_mac_result">当前 MAC：%1$s（来源：%2$s）</string>
+    <string name="root_mac_empty">暂未获取到可用 MAC 地址</string>
+    <string name="battery_opt_title">忽略电池优化</string>
+    <string name="battery_opt_granted">已加入后台无限制白名单</string>
+    <string name="battery_opt_desc">点击申请豁免，避免系统杀后台导致无法被发现</string>
+    <string name="broadcast_brand_id">广播品牌 ID</string>
+    <string name="broadcast_brand_custom">自定义</string>
+    <string name="broadcast_brand_custom_label">自定义品牌 ID（0-255 或 0x00-0xFF）</string>
+    <string name="broadcast_brand_custom_invalid">无效 ID，请输入 0-255 或十六进制（如 0x29）。</string>
+    <string name="brand_unknown">未知 (0xFF)</string>
+    <string name="brand_auto">自动（%1$s）</string>
+    <string name="brand_auto_unknown">未知</string>
+    <string name="manual_mac_auto_detected_hint">已通过 %1$s 读取到系统 MAC：%2$s（可留空自动使用）</string>
+    <string name="live_update_waiting">待接收</string>
+    <string name="live_update_done">已完成</string>
+    <string name="live_update_failed">已中断</string>
+    <string name="live_update_copied">已复制</string>
+    <string name="mac_access_mode">MAC 获取模式</string>
+    <string name="mac_mode_default">默认（手动 / 系统权限）</string>
+    <string name="mac_mode_shizuku">Shizuku 模式</string>
+    <string name="mac_mode_root">Root 模式（Magisk / KernelSU / APatch）</string>
 </resources>

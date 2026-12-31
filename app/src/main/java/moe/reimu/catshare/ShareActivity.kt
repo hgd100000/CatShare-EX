@@ -22,32 +22,42 @@ import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.AccountCircle
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Scaffold
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.LifecycleStartEffect
@@ -57,8 +67,10 @@ import moe.reimu.catshare.models.TaskInfo
 import moe.reimu.catshare.services.P2pSenderService
 import moe.reimu.catshare.ui.DefaultCard
 import moe.reimu.catshare.ui.theme.CatShareTheme
+import moe.reimu.catshare.utils.BleDiscoveryManager
 import moe.reimu.catshare.utils.BleUtils
 import moe.reimu.catshare.utils.DeviceUtils
+import moe.reimu.catshare.utils.DirectShareHelper
 import moe.reimu.catshare.utils.NotificationUtils
 import moe.reimu.catshare.utils.ShizukuUtils
 import moe.reimu.catshare.utils.TAG
@@ -93,11 +105,15 @@ class ShareActivity : ComponentActivity() {
                     listOf(uri).mapNotNull { extractFileInfo(it) }
                 } else {
                     val text = intent.getStringExtra(Intent.EXTRA_TEXT)
-                    listOf(
-                        FileInfo(
-                            Uri.EMPTY, "", "", 0, text
+                    if (!text.isNullOrEmpty()) {
+                        listOf(
+                            FileInfo(
+                                Uri.EMPTY, "", "", 0, text
+                            )
                         )
-                    )
+                    } else {
+                        emptyList()
+                    }
                 }
             } else {
                 @Suppress("DEPRECATION") val uris = intent.getParcelableArrayListExtra<Uri>(Intent.EXTRA_STREAM)
@@ -118,12 +134,40 @@ class ShareActivity : ComponentActivity() {
 
         Log.i(TAG, "Shared ${fileInfos.size} files")
 
+        // Support one-tap sending from system Direct Share shortcut
+        val shortcutSenderId = DirectShareHelper.extractSenderId(
+            intent.getStringExtra(Intent.EXTRA_SHORTCUT_ID)
+        )
+        var pendingShortcutSenderId: String? = null
+        if (shortcutSenderId != null) {
+            val targetDevice = BleDiscoveryManager.findById(shortcutSenderId)
+            if (targetDevice != null) {
+                Log.i(TAG, "DirectShare shortcut matched ${targetDevice.name} ($shortcutSenderId)")
+                val task = TaskInfo(
+                    id = Random.nextInt(),
+                    device = targetDevice,
+                    files = fileInfos
+                )
+                if (P2pSenderService.startTaskChecked(this, task)) {
+                    finish()
+                    return
+                }
+            } else {
+                Log.i(TAG, "DirectShare target $shortcutSenderId not cached (cold start/update), auto-matching on scan")
+                pendingShortcutSenderId = shortcutSenderId
+            }
+        }
+
         ShizukuUtils.bindService()
 
         enableEdgeToEdge()
         setContent {
             CatShareTheme {
-                ShareActivityContent(fileInfos)
+                ShareActivityContent(
+                    files = fileInfos,
+                    pendingShortcutSenderId = pendingShortcutSenderId,
+                    onDismiss = { finish() }
+                )
             }
         }
     }
@@ -158,65 +202,171 @@ class ShareActivity : ComponentActivity() {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun ShareActivityContent(files: List<FileInfo>) {
+fun ShareActivityContent(
+    files: List<FileInfo>,
+    pendingShortcutSenderId: String? = null,
+    onDismiss: () -> Unit
+) {
     val context = LocalContext.current
     val discoveredDevices = deviceScanner()
-
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val listState = rememberLazyListState()
-    val iconMod = Modifier
-        .size(48.dp)
-        .padding(end = 16.dp)
+    var shortcutDispatched by remember { mutableStateOf(false) }
+    var waitingForShortcut by remember(pendingShortcutSenderId) {
+        mutableStateOf(pendingShortcutSenderId != null)
+    }
 
-    Scaffold(
-        topBar = {
-            TopAppBar(title = { Text(text = stringResource(R.string.choose_recipient)) })
+    LaunchedEffect(pendingShortcutSenderId) {
+        if (pendingShortcutSenderId != null) {
+            kotlinx.coroutines.delay(4_000L)
+            waitingForShortcut = false
         }
-    ) { innerPadding ->
-        LazyColumn(
-            modifier = Modifier.padding(innerPadding),
-            state = listState,
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-            contentPadding = PaddingValues(horizontal = 16.dp),
+    }
+
+    LaunchedEffect(pendingShortcutSenderId, discoveredDevices, shortcutDispatched) {
+        if (pendingShortcutSenderId == null || shortcutDispatched) return@LaunchedEffect
+        val target = discoveredDevices.firstOrNull { it.id == pendingShortcutSenderId } ?: return@LaunchedEffect
+        shortcutDispatched = true
+        val task = TaskInfo(
+            id = Random.nextInt(),
+            device = target,
+            files = files
+        )
+        if (P2pSenderService.startTaskChecked(context, task)) {
+            onDismiss()
+        } else {
+            waitingForShortcut = false
+        }
+    }
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(horizontal = 16.dp)
+                .padding(bottom = 16.dp)
         ) {
-            if (discoveredDevices.isEmpty()) {
-                item {
-                    Text(stringResource(R.string.scanning_desc))
+            if (waitingForShortcut) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 24.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.Center
+                ) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(20.dp),
+                        strokeWidth = 2.dp
+                    )
+                    Spacer(modifier = Modifier.width(12.dp))
+                    Text(
+                        text = stringResource(R.string.direct_share_connecting),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                 }
             } else {
-                items(discoveredDevices, key = { it.id }) {
-                    DefaultCard(onClick = {
-                        val task = TaskInfo(
-                            id = Random.nextInt(),
-                            device = it,
-                            files = files
-                        )
-                        P2pSenderService.startTaskChecked(context, task)
-                    }) {
-                        Row(
-                            modifier = Modifier.padding(16.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.AccountCircle,
-                                contentDescription = null,
-                                modifier = iconMod
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 12.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = stringResource(R.string.choose_recipient),
+                    style = MaterialTheme.typography.titleLarge,
+                    modifier = Modifier.weight(1f)
+                )
+                if (discoveredDevices.isEmpty()) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(20.dp),
+                        strokeWidth = 2.dp
+                    )
+                }
+            }
+
+            if (discoveredDevices.isEmpty()) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 24.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.Center
+                ) {
+                    Text(
+                        text = stringResource(R.string.scanning_desc),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            } else {
+                LazyColumn(
+                    state = listState,
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    contentPadding = PaddingValues(vertical = 4.dp),
+                ) {
+                    items(discoveredDevices, key = { it.id }) { device ->
+                        val brandBitmap = remember(context, device.brand) {
+                            DirectShareHelper.createBrandIcon(context, device.brand).asImageBitmap()
+                        }
+                        DefaultCard(onClick = {
+                            val task = TaskInfo(
+                                id = Random.nextInt(),
+                                device = device,
+                                files = files
                             )
-                            Column {
-                                Text(
-                                    text = if (BuildConfig.DEBUG) {
-                                        "${it.name} (${it.id}, ${it.device.address})"
-                                    } else {
-                                        it.name
-                                    },
-                                    style = MaterialTheme.typography.titleMedium,
+                            if (P2pSenderService.startTaskChecked(context, task)) {
+                                onDismiss()
+                            }
+                        }) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(14.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Image(
+                                    bitmap = brandBitmap,
+                                    contentDescription = null,
+                                    modifier = Modifier
+                                        .size(44.dp)
+                                        .clip(CircleShape)
                                 )
-                                Text(
-                                    text = it.brand ?: stringResource(R.string.unknown)
-                                )
+                                Spacer(modifier = Modifier.width(14.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = device.name,
+                                        style = MaterialTheme.typography.titleMedium,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = device.brand ?: stringResource(R.string.unknown),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    if (BuildConfig.DEBUG) {
+                                        Text(
+                                            text = "${device.id} · ${device.device.address}",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
                 }
+            }
+            Spacer(modifier = Modifier.height(8.dp))
             }
         }
     }
@@ -226,115 +376,13 @@ fun ShareActivityContent(files: List<FileInfo>) {
 @Composable
 fun deviceScanner(): List<DiscoveredDevice> {
     val context = LocalContext.current
-    var discoveredDevices by remember { mutableStateOf(emptyList<DiscoveredDevice>()) }
+    val discoveredDevices by BleDiscoveryManager.devices.collectAsState()
 
     LifecycleResumeEffect(context) {
-        val manager = context.getSystemService(BluetoothManager::class.java)
-        val adapter = manager.adapter
-        val devicesLock = Object()
-
-        val callback = object : ScanCallback() {
-            override fun onScanFailed(errorCode: Int) {
-                println()
-            }
-
-            override fun onScanResult(callbackType: Int, result: ScanResult) {
-                val record = result.scanRecord ?: return
-                var supports5Ghz = false
-                var deviceName: String? = null
-                var brandId: Byte? = null
-                var senderId: String? = null
-
-                for ((uuid, data) in record.serviceData.entries) {
-                    when (data.size) {
-                        6 -> {
-                            // UUID contains brand and 5GHz flag
-                            val buf = ByteBuffer.allocate(16)
-                            buf.putLong(uuid.uuid.mostSignificantBits)
-                            buf.putLong(uuid.uuid.leastSignificantBits)
-                            val arr = buf.array()
-                            supports5Ghz = arr[2].toInt() == 1
-                            brandId = arr[3]
-                        }
-
-                        27 -> {
-                            // Data contains device name and ID
-                            val nameBuf = mutableListOf<Byte>()
-                            for (i in 10..25) {
-                                if (data[i].toInt() != 0) {
-                                    nameBuf.add(data[i])
-                                } else {
-                                    break
-                                }
-                            }
-
-                            val senderIdRaw = data[8].toInt().shl(8).or(data[9].toInt())
-                            senderId = String.format("%04x", senderIdRaw)
-
-                            var name = nameBuf.toByteArray().decodeToString()
-                            if (name.last() == '\t') {
-                                name = name.removeSuffix("\t") + "..."
-                            }
-                            deviceName = name
-                        }
-                    }
-                }
-
-                if (deviceName == null || senderId == null) {
-                    return
-                }
-
-                val brand = brandId?.let {
-                    DeviceUtils.deviceNameById(it)
-                }
-
-                val newDevice = DiscoveredDevice(
-                    result.device, senderId, deviceName, brand, supports5Ghz
-                )
-                var replaced = false
-                synchronized(devicesLock) {
-                    val newList = discoveredDevices.map {
-                        if (it.id == senderId) {
-                            replaced = true
-                            newDevice
-                        } else {
-                            it
-                        }
-                    }.toMutableList()
-                    if (!replaced) {
-                        newList.add(newDevice)
-                    }
-                    discoveredDevices = newList
-                }
-            }
-        }
-
-        var startedScanner: BluetoothLeScanner? = null
-
-        if (adapter != null) {
-            val scanner = adapter.bluetoothLeScanner
-            val filters = listOf(
-                ScanFilter.Builder().setServiceUuid(ParcelUuid(BleUtils.ADV_SERVICE_UUID)).build()
-            )
-            val settings =
-                ScanSettings.Builder().setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY).build()
-
-            try {
-                scanner.startScan(filters, settings, callback)
-                startedScanner = scanner
-                Log.d(TAG, "Started scanning")
-            } catch (e: SecurityException) {
-                Log.e(TAG, "Failed to start scan", e)
-            }
-        }
+        BleDiscoveryManager.setForegroundScanning(context, true)
 
         onPauseOrDispose {
-            try {
-                startedScanner?.stopScan(callback)
-                Log.d(TAG, "Stopped scanning")
-            } catch (e: Exception) {
-                Log.e(TAG, "Failed to stop scan", e)
-            }
+            BleDiscoveryManager.setForegroundScanning(context, false)
         }
     }
 

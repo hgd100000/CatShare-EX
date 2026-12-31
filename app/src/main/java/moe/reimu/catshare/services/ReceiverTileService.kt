@@ -3,6 +3,7 @@ package moe.reimu.catshare.services
 
 import android.annotation.SuppressLint
 import android.app.PendingIntent
+import android.bluetooth.BluetoothManager
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
@@ -11,9 +12,11 @@ import android.os.Build
 import android.service.quicksettings.Tile
 import android.service.quicksettings.TileService
 import android.util.Log
+import moe.reimu.catshare.AppSettings
 import moe.reimu.catshare.StartReceiverActivity
 import moe.reimu.catshare.utils.ServiceState
 import moe.reimu.catshare.utils.TAG
+import moe.reimu.catshare.utils.checkBluetoothPermissions
 import moe.reimu.catshare.utils.registerInternalBroadcastReceiver
 import java.lang.ref.WeakReference
 import kotlin.random.Random
@@ -74,7 +77,8 @@ class ReceiverTileService : TileService() {
     override fun onStartListening() {
         super.onStartListening()
         Log.d(TAG, "onStartListening")
-        setState(false)
+        val discoverable = AppSettings(this).discoverableEnabled
+        setState(discoverable || ServiceState.isReceiverRunning.value)
 
         val r = MyReceiver(this)
         registerInternalBroadcastReceiver(
@@ -85,6 +89,13 @@ class ReceiverTileService : TileService() {
         receiver = r
 
         sendBroadcast(ServiceState.getQueryIntent())
+
+        if (discoverable && !ServiceState.isReceiverRunning.value && checkBluetoothPermissions()) {
+            val btEnabled = getSystemService(BluetoothManager::class.java)?.adapter?.isEnabled == true
+            if (btEnabled) {
+                BootStartJobService.schedule(this, attempt = 0, delayMs = 0L)
+            }
+        }
     }
 
     override fun onStopListening() {

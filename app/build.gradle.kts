@@ -13,7 +13,7 @@ android {
     compileSdk = 36
 
     defaultConfig {
-        applicationId = "moe.reimu.catshare"
+        applicationId = "dev.neet.catshare.ex"
         minSdk = 29
         targetSdk = 36
         versionCode = 7
@@ -59,7 +59,7 @@ android {
         }
         debug {
             applicationIdSuffix = ".debug"
-            resValue("string", "app_name", "CatShare (Debug)")
+            resValue("string", "app_name", "CatShare EX (Debug)")
         }
     }
     compileOptions {

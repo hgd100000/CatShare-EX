@@ -82,11 +82,23 @@ object ShizukuUtils {
         }
 
         synchronized(serviceNotify) {
-            serviceNotify.wait(1000 * 20)
+            serviceNotify.wait(1000 * 10)
         }
 
         synchronized(binderLock) {
-            return macService?.p2pMacAddress
+            return macService?.getMacAddressByName(name)
+        }
+    }
+
+    fun getMacAddressDirect(name: String): String? {
+        return try {
+            if (!Shizuku.pingBinder() || Shizuku.checkSelfPermission() != PackageManager.PERMISSION_GRANTED) {
+                return null
+            }
+            unsafeGetMacAddress(name)
+        } catch (e: Throwable) {
+            Log.e(TAG, "Failed to obtain MAC address via Shizuku for $name", e)
+            null
         }
     }
 
