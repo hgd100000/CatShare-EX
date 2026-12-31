@@ -569,8 +569,7 @@ class P2pSenderService : BaseP2pService() {
                 try {
                     p2pManager.removeGroupSuspend(p2pChannel)
                 } catch (e: Throwable) {
-                    // Ignore
-                    e.printStackTrace()
+                    Log.w(TAG, "Failed to remove P2P group", e)
                 }
             }
         } finally {

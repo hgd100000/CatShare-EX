@@ -158,7 +158,9 @@ class ShareActivity : ComponentActivity() {
             }
         }
 
-        ShizukuUtils.bindService()
+        if (AppSettings(this).isShizukuMode) {
+            ShizukuUtils.bindService()
+        }
 
         enableEdgeToEdge()
         setContent {
@@ -181,16 +183,33 @@ class ShareActivity : ComponentActivity() {
         )
         return cr.query(uri, proj, null, null)?.use {
             if (it.moveToFirst()) {
+                val nameIndex = it.getColumnIndex(MediaStore.MediaColumns.DISPLAY_NAME)
                 val mimeIndex = it.getColumnIndex(MediaStore.MediaColumns.MIME_TYPE)
+                val sizeIndex = it.getColumnIndex(MediaStore.MediaColumns.SIZE)
+                val displayName = (if (nameIndex >= 0 && !it.isNull(nameIndex)) {
+                    it.getString(nameIndex)
+                } else {
+                    null
+                })?.takeIf { name -> name.isNotBlank() }
+                    ?: uri.lastPathSegment?.substringAfterLast('/')
+                    ?: getString(R.string.unknown)
+                val mimeType = (if (mimeIndex >= 0 && !it.isNull(mimeIndex)) {
+                    it.getString(mimeIndex)
+                } else {
+                    null
+                })?.takeIf { mime -> mime.isNotBlank() }
+                    ?: cr.getType(uri)
+                    ?: "application/octet-stream"
+                val size = if (sizeIndex >= 0 && !it.isNull(sizeIndex)) {
+                    it.getLong(sizeIndex)
+                } else {
+                    0L
+                }
                 FileInfo(
                     uri,
-                    it.getString(it.getColumnIndexOrThrow(MediaStore.MediaColumns.DISPLAY_NAME)),
-                    if (mimeIndex < 0) {
-                        "application/octet-stream"
-                    } else {
-                        it.getString(mimeIndex)
-                    },
-                    it.getLong(it.getColumnIndexOrThrow(MediaStore.MediaColumns.SIZE)),
+                    displayName,
+                    mimeType,
+                    size,
                     null
                 )
             } else {

@@ -56,6 +56,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
 import androidx.core.net.toUri
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import kotlinx.coroutines.launch
 import moe.reimu.catshare.ui.DefaultCard
 import moe.reimu.catshare.ui.theme.CatShareTheme
@@ -97,10 +98,6 @@ fun SettingsActivityContent() {
     }
 
     val manualMacError = manualMacValue.isNotBlank() && AppSettings.normalizeMacAddress(manualMacValue) == null
-
-    var autoAcceptValue by remember {
-        mutableStateOf(settings.autoAccept)
-    }
 
     var macAccessModeValue by remember {
         mutableStateOf(settings.macAccessMode)
@@ -158,8 +155,12 @@ fun SettingsActivityContent() {
         ?: context.getString(R.string.mac_mode_default)
 
     val powerManager = remember(context) { context.getSystemService(PowerManager::class.java) }
-    val isIgnoringBatteryOpt = remember(powerManager, context) {
-        powerManager?.isIgnoringBatteryOptimizations(context.packageName) == true
+    var isIgnoringBatteryOpt by remember {
+        mutableStateOf(powerManager?.isIgnoringBatteryOptimizations(context.packageName) == true)
+    }
+    LifecycleResumeEffect(powerManager, context) {
+        isIgnoringBatteryOpt = powerManager?.isIgnoringBatteryOptimizations(context.packageName) == true
+        onPauseOrDispose { }
     }
 
     Scaffold(topBar = {
@@ -167,14 +168,20 @@ fun SettingsActivityContent() {
             title = { Text(text = stringResource(R.string.title_activity_settings)) },
             actions = {
                 IconButton(onClick = {
-                    val nameValue = deviceNameValue
+                    val nameValue = deviceNameValue.trim()
                     val prevName = settings.deviceName
                     val prevManualMac = settings.manualMacAddress
                     val prevMacMode = settings.macAccessMode
 
-                    if (nameValue.isNotBlank()) {
-                        settings.deviceName = nameValue
+                    if (nameValue.isEmpty()) {
+                        Toast.makeText(
+                            context,
+                            R.string.device_name_empty_invalid,
+                            Toast.LENGTH_SHORT
+                        ).show()
+                        return@IconButton
                     }
+                    settings.deviceName = nameValue
 
                     val normalizedManualMac = AppSettings.normalizeMacAddress(manualMacValue)
                     if (manualMacValue.isNotBlank() && normalizedManualMac == null) {

@@ -14,11 +14,15 @@ import moe.reimu.catshare.IMacAddressService
 import moe.reimu.catshare.services.MacAddressService
 import rikka.shizuku.Shizuku
 import java.net.NetworkInterface
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.locks.ReentrantLock
 import kotlin.collections.iterator
+import kotlin.concurrent.withLock
 
 object ShizukuUtils {
-    private val binderLock = Object()
-    private val serviceNotify = Object()
+    private val binderLock = Any()
+    private val serviceLock = ReentrantLock()
+    private val serviceConnected = serviceLock.newCondition()
     private var macService: IMacAddressService? = null
 
     init {
@@ -36,8 +40,8 @@ object ShizukuUtils {
                     macService = IMacAddressService.Stub.asInterface(service)
                 }
 
-                synchronized(serviceNotify) {
-                    serviceNotify.notifyAll()
+                serviceLock.withLock {
+                    serviceConnected.signalAll()
                 }
             }
         }
@@ -81,8 +85,11 @@ object ShizukuUtils {
             }
         }
 
-        synchronized(serviceNotify) {
-            serviceNotify.wait(1000 * 10)
+        serviceLock.withLock {
+            val alreadyConnected = synchronized(binderLock) { macService != null }
+            if (!alreadyConnected) {
+                serviceConnected.await(10, TimeUnit.SECONDS)
+            }
         }
 
         synchronized(binderLock) {
