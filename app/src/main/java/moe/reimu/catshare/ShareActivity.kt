@@ -51,6 +51,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -498,6 +499,20 @@ fun ShareActivityContent(
     // - 2+ devices: collapsed shows 1.5 devices (peeking half of 2nd item as swipe-up cue);
     //   expanded fits actual item count (capped at 65% screen height).
     val configuration = LocalConfiguration.current
+    val maxCardWidthDp = minOf(
+        420f,
+        configuration.screenHeightDp * 0.56f * 0.92f
+    ).coerceAtLeast(240f).dp
+    val maxSheetWidthDp = minOf(480f, configuration.screenWidthDp.toFloat()).dp
+    val effectiveCardWidthDp = minOf(
+        (configuration.screenWidthDp - 32).coerceAtLeast(240).toFloat(),
+        maxCardWidthDp.value
+    ).dp
+    val effectiveSheetWidthDp = if (configuration.screenWidthDp > 540) {
+        effectiveCardWidthDp.coerceAtLeast(minOf(maxSheetWidthDp.value, 420f).dp)
+    } else {
+        configuration.screenWidthDp.dp
+    }
     val sheetHeaderDp = 66.dp // handle + title + paddings
     val itemHeightDp = 76.dp
     val itemSpacingDp = 8.dp
@@ -673,6 +688,7 @@ fun ShareActivityContent(
                 .align(Alignment.Center)
                 .padding(horizontal = 16.dp)
                 .padding(bottom = 128.dp)
+                .widthIn(max = effectiveCardWidthDp)
                 .offset { IntOffset(0, cardOffsetY.value.roundToInt()) }
                 .onGloballyPositioned { coords ->
                     if (cardOffsetY.value == 0f) {
@@ -720,7 +736,6 @@ fun ShareActivityContent(
             ) + fadeOut(tween(200)),
             modifier = Modifier
                 .align(Alignment.BottomCenter)
-                .fillMaxWidth()
                 .offset { IntOffset(0, coupledListOffsetY.roundToInt()) }
                 .onGloballyPositioned { coords ->
                     if (coupledListOffsetY == 0f && sheetExpandOffset.value == 0f) {
@@ -758,6 +773,7 @@ fun ShareActivityContent(
                 tonalElevation = 6.dp,
                 shadowElevation = 14.dp,
                 modifier = Modifier
+                    .widthIn(max = effectiveSheetWidthDp)
                     .fillMaxWidth()
                     .navigationBarsPadding()
                     .clickable(

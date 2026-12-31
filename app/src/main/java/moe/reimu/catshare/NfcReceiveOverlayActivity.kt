@@ -298,10 +298,17 @@ private fun NfcReceiveCompletedOverlayScreen(
         val screenW = constraints.maxWidth.toFloat()
         val screenH = constraints.maxHeight.toFloat()
         val horizontalPadPx = with(density) { 20.dp.toPx() }
-        val cardWidthPx = (screenW - horizontalPadPx * 2f).coerceAtLeast(1f)
+        val barHeightApproxPx = with(density) { 68.dp.toPx() }
+        val maxCardWidthPx = with(density) { 420.dp.toPx() }
+        val maxCardHeightPx = (screenH - barHeightApproxPx - gapPx - with(density) { 56.dp.toPx() }).coerceAtLeast(1f)
+        val cardWidthPx = minOf(
+            screenW - horizontalPadPx * 2f,
+            maxCardWidthPx,
+            maxCardHeightPx * 0.92f
+        ).coerceAtLeast(1f)
+        val cardWidthDp = with(density) { cardWidthPx.toDp() }
         // Exact pre-laid-out height of the square/portrait preview card (aspectRatio 0.92f)
         val cardHeightPx = cardWidthPx / 0.92f
-        val barHeightApproxPx = with(density) { 68.dp.toPx() }
         val stackHeightPx = cardHeightPx + gapPx + barHeightApproxPx
         val cardRestTopPx = ((screenH - stackHeightPx) / 2f).coerceAtLeast(with(density) { 28.dp.toPx() })
         val stackStartTopPx = -stackHeightPx - with(density) { 80.dp.toPx() }
@@ -334,8 +341,8 @@ private fun NfcReceiveCompletedOverlayScreen(
         // Complete pre-laid-out preview card gliding smoothly in from outside the top screen edge
         Box(
             modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 20.dp)
+                .align(Alignment.TopCenter)
+                .width(cardWidthDp)
                 .offset { IntOffset(0, (currentCardTopPx + dragPx).roundToInt()) }
                 .then(dragModifier)
         ) {
@@ -349,8 +356,8 @@ private fun NfcReceiveCompletedOverlayScreen(
             tonalElevation = 6.dp,
             shadowElevation = 10.dp,
             modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 20.dp)
+                .align(Alignment.TopCenter)
+                .width(cardWidthDp)
                 .offset { IntOffset(0, (currentBarTopPx + dragPx).roundToInt()) }
                 .then(dragModifier)
         ) {
