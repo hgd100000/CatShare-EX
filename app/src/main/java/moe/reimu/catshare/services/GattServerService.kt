@@ -76,7 +76,7 @@ class GattServerService : Service() {
     @Volatile
     private var isScreenInteractive = true
 
-    private val localDeviceInfoLock = Object()
+    private val localDeviceInfoLock = Any()
     private var localDeviceInfo = DeviceInfo(
         0, BleSecurity.getEncodedPublicKey(), "02:00:00:00:00:00", BuildConfig.VERSION_CODE
     )
