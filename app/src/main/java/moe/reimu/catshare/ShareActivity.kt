@@ -79,15 +79,21 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleResumeEffect
@@ -446,11 +452,83 @@ fun ShareActivityContent(
     val dismissThresholdPx = with(density) { 120.dp.toPx() }
     val exitUpPx = with(density) { 820.dp.toPx() }
 
-    // Continuous 1:1 finger-tracked bottom sheet height (0 = collapsed showing 1 device, maxExpandPx = expanded)
-    val collapsedListHeightPx = with(density) { 156.dp.toPx() }
-    val expandedExtraPx = with(density) { 260.dp.toPx() }
+    // Dynamic bottom sheet sizing:
+    // - 0 or 1 device: fits exact content height (no needless expand)
+    // - 2+ devices: collapsed shows 1.5 devices (peeking half of 2nd item as swipe-up cue);
+    //   expanded fits actual item count (capped at 65% screen height).
+    val configuration = LocalConfiguration.current
+    val sheetHeaderDp = 66.dp // handle + title + paddings
+    val itemHeightDp = 76.dp
+    val itemSpacingDp = 8.dp
+    val bottomPadDp = 16.dp
+    val maxExpandedHeightDp = (configuration.screenHeightDp * 0.65f).dp
+    val deviceCount = discoveredDevices.size
+    val collapsedListHeightDp = when {
+        deviceCount == 0 -> 152.dp
+        deviceCount == 1 -> sheetHeaderDp + itemHeightDp + bottomPadDp
+        else -> sheetHeaderDp + itemHeightDp * 1.5f + itemSpacingDp + bottomPadDp
+    }.coerceAtMost(maxExpandedHeightDp)
+    val fullExpandedHeightDp = when {
+        deviceCount <= 1 -> collapsedListHeightDp
+        else -> (sheetHeaderDp + itemHeightDp * deviceCount + itemSpacingDp * (deviceCount - 1) + bottomPadDp)
+            .coerceAtMost(maxExpandedHeightDp)
+    }
+    val collapsedListHeightPx = with(density) { collapsedListHeightDp.toPx() }
+    val expandedExtraPx = with(density) { (fullExpandedHeightDp - collapsedListHeightDp).toPx() }.coerceAtLeast(0f)
     val sheetExpandOffset = remember { Animatable(0f) }
+    LaunchedEffect(expandedExtraPx) {
+        if (sheetExpandOffset.value > expandedExtraPx) {
+            sheetExpandOffset.snapTo(expandedExtraPx)
+        }
+    }
     val sheetListHeightDp = with(density) { (collapsedListHeightPx + sheetExpandOffset.value).toDp() }
+
+    val sheetNestedScroll = remember(expandedExtraPx, exiting) {
+        object : NestedScrollConnection {
+            override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+                if (exiting || expandedExtraPx <= 0f) return Offset.Zero
+                val delta = available.y
+                // Dragging UP: expand sheet first before scrolling LazyColumn
+                if (delta < 0f && sheetExpandOffset.value < expandedExtraPx) {
+                    val consume = (-delta).coerceAtMost(expandedExtraPx - sheetExpandOffset.value)
+                    scope.launch { sheetExpandOffset.snapTo(sheetExpandOffset.value + consume) }
+                    return Offset(0f, -consume)
+                }
+                return Offset.Zero
+            }
+
+            override fun onPostScroll(
+                consumed: Offset,
+                available: Offset,
+                source: NestedScrollSource
+            ): Offset {
+                if (exiting || expandedExtraPx <= 0f) return Offset.Zero
+                val delta = available.y
+                // Dragging DOWN past top of LazyColumn: collapse sheet 1:1
+                if (delta > 0f && sheetExpandOffset.value > 0f) {
+                    val consume = delta.coerceAtMost(sheetExpandOffset.value)
+                    scope.launch { sheetExpandOffset.snapTo(sheetExpandOffset.value - consume) }
+                    return Offset(0f, consume)
+                }
+                return Offset.Zero
+            }
+
+            override suspend fun onPostFling(consumed: Velocity, available: Velocity): Velocity {
+                if (exiting || expandedExtraPx <= 0f) return Velocity.Zero
+                val vy = available.y
+                val target = if (vy < -600f || (vy <= 600f && sheetExpandOffset.value > expandedExtraPx * 0.35f)) {
+                    expandedExtraPx
+                } else {
+                    0f
+                }
+                sheetExpandOffset.animateTo(
+                    targetValue = target,
+                    animationSpec = spring(dampingRatio = 0.84f, stiffness = Spring.StiffnessMediumLow)
+                )
+                return Velocity.Zero
+            }
+        }
+    }
 
     val minGapPx = with(density) { 12.dp.toPx() }
     val gapBetweenCardAndListPx = remember(cardBottomPx, sheetRestTopPx, sheetExpandOffset.value, minGapPx) {
@@ -608,8 +686,10 @@ fun ShareActivityContent(
                         sheetRestTopPx = coords.positionInRoot().y
                     }
                 }
+                .nestedScroll(sheetNestedScroll)
                 .draggable(
                     orientation = Orientation.Vertical,
+                    enabled = expandedExtraPx > 0f,
                     state = rememberDraggableState { delta ->
                         if (exiting) return@rememberDraggableState
                         val next = (sheetExpandOffset.value - delta).coerceIn(0f, expandedExtraPx)
@@ -862,9 +942,10 @@ private fun SharePreviewCard(
                         .background(MaterialTheme.colorScheme.surfaceContainerHighest),
                     contentAlignment = Alignment.Center
                 ) {
+                    val isApk = moe.reimu.catshare.utils.MediaPreviewUtils.isApkFile(first.name, first.mimeType)
                     if (isImage) {
                         val bmp by produceState<Bitmap?>(initialValue = null, first.uri) {
-                            value = loadSampledBitmap(context, first.uri, maxDim = 960)
+                            value = moe.reimu.catshare.utils.MediaPreviewUtils.loadSampledBitmap(context, first.uri, maxDim = 960)
                         }
                         if (bmp != null) {
                             Image(
@@ -872,6 +953,22 @@ private fun SharePreviewCard(
                                 contentDescription = first.name,
                                 contentScale = ContentScale.Crop,
                                 modifier = Modifier.fillMaxSize()
+                            )
+                        } else {
+                            CircularProgressIndicator(modifier = Modifier.size(28.dp))
+                        }
+                    } else if (isApk) {
+                        val apkIcon by produceState<Bitmap?>(initialValue = null, first.uri) {
+                            value = moe.reimu.catshare.utils.MediaPreviewUtils.loadApkIconBitmap(context, first.uri, sizePx = 256)
+                        }
+                        if (apkIcon != null) {
+                            Image(
+                                bitmap = apkIcon!!.asImageBitmap(),
+                                contentDescription = first.name,
+                                contentScale = ContentScale.Fit,
+                                modifier = Modifier
+                                    .size(128.dp)
+                                    .clip(RoundedCornerShape(28.dp))
                             )
                         } else {
                             CircularProgressIndicator(modifier = Modifier.size(28.dp))

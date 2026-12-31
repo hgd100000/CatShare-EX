@@ -70,7 +70,10 @@ import moe.reimu.catshare.utils.JsonWithUnknownKeys
 import moe.reimu.catshare.utils.MacAddressProvider
 import moe.reimu.catshare.utils.NotificationUtils
 import moe.reimu.catshare.utils.ProgressCounter
+import moe.reimu.catshare.utils.ActiveTransfer
 import moe.reimu.catshare.utils.TAG
+import moe.reimu.catshare.utils.TransferDirection
+import moe.reimu.catshare.utils.TransferUiState
 import moe.reimu.catshare.utils.awaitWithTimeout
 import moe.reimu.catshare.utils.createGroupSuspend
 import moe.reimu.catshare.utils.registerInternalBroadcastReceiver
@@ -318,14 +321,27 @@ class P2pSenderService : BaseP2pService() {
 
                     var processedSize = 0L
                     val progress = ProgressCounter(totalSize) { total, processed ->
-                        updateNotification(
-                            createProgressNotification(
-                                task.id,
-                                task.device.name,
-                                total,
-                                processed
+                        TransferUiState.updateActiveTransfer(
+                            ActiveTransfer(
+                                id = "p2p_send_${task.id}",
+                                direction = TransferDirection.SENDING,
+                                peerName = task.device.name,
+                                statusText = getString(R.string.sending),
+                                bytesDone = processed,
+                                totalBytes = total,
+                                isIndeterminate = total <= 0L,
+                                onCancel = { cancel(task.id) }
                             )
                         )
+                        val noti = createProgressNotification(
+                            task.id,
+                            task.device.name,
+                            total,
+                            processed
+                        )
+                        if (!TransferUiState.isAppForeground.value) {
+                            updateNotification(noti)
+                        }
                     }
 
                     try {
@@ -622,6 +638,31 @@ class P2pSenderService : BaseP2pService() {
             ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
         )
 
+        val transferId = "p2p_send_${task.id}"
+        val visListener: (Boolean) -> Unit = { isForeground ->
+            if (!isForeground) {
+                val t = TransferUiState.activeTransfer.value
+                if (t != null && t.id == transferId) {
+                    val noti = if (!t.isIndeterminate && t.totalBytes > 0L) {
+                        createProgressNotification(task.id, task.device.name, t.totalBytes, t.bytesDone)
+                    } else {
+                        createPendingNotification(task.id, task.device.name, t.statusText)
+                    }
+                    notificationManager.notify(NotificationUtils.SENDER_FG_ID, noti)
+                }
+            }
+        }
+        TransferUiState.addVisibilityListener(visListener)
+        TransferUiState.updateActiveTransfer(
+            ActiveTransfer(
+                id = transferId,
+                direction = TransferDirection.SENDING,
+                peerName = task.device.name,
+                statusText = getString(R.string.noti_connecting),
+                isIndeterminate = true,
+                onCancel = { cancel(task.id) }
+            )
+        )
         val job = serviceScope.launch {
             try {
                 runTask(task)
@@ -646,6 +687,8 @@ class P2pSenderService : BaseP2pService() {
                     createFailedNotification(task.device.name, e)
                 )
             } finally {
+                TransferUiState.removeVisibilityListener(visListener)
+                TransferUiState.clearActiveTransfer(transferId)
                 // Detach instead of remove so the terminal Live Update on SENDER_FG_ID stays visible
                 // and auto-dismisses after setTimeoutAfter(8_000L).
                 stopForeground(STOP_FOREGROUND_DETACH)

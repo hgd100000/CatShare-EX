@@ -6,50 +6,24 @@ import kotlinx.coroutines.flow.asStateFlow
 import moe.reimu.catshare.models.ReceivedFile
 
 /**
- * Shared UI state between [moe.reimu.catshare.services.NfcReceiveService] and
- * [moe.reimu.catshare.NfcReceiveOverlayActivity].
+ * Holds the latest completed NFC receive snapshot for [moe.reimu.catshare.NfcReceiveOverlayActivity]
+ * when a transfer finishes outside the main screen.
  */
-sealed class NfcReceiveStage {
-    data object Idle : NfcReceiveStage()
-
-    data class Preparing(
-        val peerName: String = ""
-    ) : NfcReceiveStage()
-
-    data class Connecting(
-        val peerName: String = ""
-    ) : NfcReceiveStage()
-
-    data class EstablishingLink(
-        val peerName: String = ""
-    ) : NfcReceiveStage()
-
-    data class Receiving(
-        val peerName: String = "",
-        val bytesDone: Long = 0L,
-        val totalBytes: Long = 0L
-    ) : NfcReceiveStage()
-
-    data class Completed(
-        val peerName: String = "",
-        val files: List<ReceivedFile> = emptyList(),
-        val textContent: String? = null
-    ) : NfcReceiveStage()
-
-    data class Failed(
-        val message: String
-    ) : NfcReceiveStage()
-}
+data class NfcReceiveCompleted(
+    val peerName: String = "",
+    val files: List<ReceivedFile> = emptyList(),
+    val textContent: String? = null
+)
 
 object NfcReceiveUiState {
-    private val _stage = MutableStateFlow<NfcReceiveStage>(NfcReceiveStage.Idle)
-    val stage: StateFlow<NfcReceiveStage> = _stage.asStateFlow()
+    private val _completed = MutableStateFlow<NfcReceiveCompleted?>(null)
+    val completed: StateFlow<NfcReceiveCompleted?> = _completed.asStateFlow()
 
-    fun update(newStage: NfcReceiveStage) {
-        _stage.value = newStage
+    fun setCompleted(snapshot: NfcReceiveCompleted) {
+        _completed.value = snapshot
     }
 
-    fun reset() {
-        _stage.value = NfcReceiveStage.Idle
+    fun clear() {
+        _completed.value = null
     }
 }

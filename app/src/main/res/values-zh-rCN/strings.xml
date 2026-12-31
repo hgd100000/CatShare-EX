@@ -5,10 +5,8 @@
     <string name="discoverable_desc">其他用户可向您发送文件</string>
     <string name="direct_share_name">在分享面板显示设备</string>
     <string name="direct_share_desc">亮屏时低功耗扫描并展示在系统一级分享菜单，息屏自动暂停</string>
-    <string name="send_desc">选择文件或照片</string>
     <string name="noti_connecting">正在连接至对端设备</string>
     <string name="waiting_bt_permission">请在系统弹窗中允许互传权限…</string>
-    <string name="noti_waiting">正在等待文件信息</string>
     <plurals name="noti_request_desc">
         <item quantity="other">请求发送 %1$d 个文件 - %2$s</item>
     </plurals>
@@ -37,7 +35,6 @@
     <string name="shizuku_unavailable">Shizuku 不可用</string>
     <string name="shizuku_desc">本应用可使用 Shizuku 获取您设备的 MAC 地址</string>
     <string name="shizuku_not_granted">Shizuku 未授权</string>
-    <string name="title_activity_share">发送文件</string>
     <string name="sending">正在发送</string>
     <string name="send_fail">发送中断</string>
     <string name="noti_send_interrupted">文件发送已中断</string>
@@ -73,6 +70,21 @@
     <string name="cancelled_by_user_remote">传输已被对端设备取消</string>
     <string name="wifi_disabled">WiFi 已关闭或不可用</string>
     <string name="auto_accept_name">自动接收</string>
+    <string name="auto_accept_desc">NFC 碰一碰始终自动接收</string>
+    <string name="settings_section_transfer">接收与发送</string>
+    <string name="settings_section_identity">设备与识别</string>
+    <string name="settings_section_advanced">连接与高级</string>
+    <string name="settings_section_diagnostics">诊断</string>
+    <string name="home_empty_title">准备就绪</string>
+    <string name="home_empty_desc_on">其他设备可向您发送文件</string>
+    <string name="home_empty_desc_off">当前不可被发现，点击开启可见性</string>
+    <string name="home_received_section">最近接收</string>
+    <string name="transfer_sending_to">正在发送到 %1$s</string>
+    <string name="transfer_receiving_from">正在接收 · %1$s</string>
+    <string name="confirm_receive_title">收到传输请求</string>
+    <string name="dismiss_card">移除</string>
+    <string name="clear_history">清空</string>
+    <string name="file_not_found">文件不存在</string>
     <string name="discoverable_keep_alive_desc">常驻后台运行中，等待接收文件</string>
     <string name="root_check_action">检测 Root 与 MAC</string>
     <string name="root_available">Root 可用</string>
@@ -103,8 +115,6 @@
     <string name="nfc_share_desc">前台或分享弹窗时兼容 OPPO / 一加 碰一碰互传（无官方互传机型支持后台唤起）</string>
     <string name="nfc_hce_service_desc">CatShare EX NFC 碰一碰互传</string>
     <string name="nfc_hce_aid_group_desc">NFC NDEF AID</string>
-    <string name="nfc_tap_to_send">NFC 碰一碰发送</string>
-    <string name="nfc_tap_to_send_desc">手机背部轻碰发送</string>
     <string name="nfc_send_title">NFC 碰一碰发送</string>
     <string name="nfc_receive_title">NFC 碰一碰接收</string>
     <string name="nfc_waiting_tap">请将两台手机背部轻碰以发送</string>
@@ -112,15 +122,10 @@
     <string name="nfc_tap_timeout">等待 NFC 触碰超时</string>
     <string name="nfc_chip_label">碰一碰</string>
     <string name="nfc_status_preparing">正在准备接收…</string>
-    <string name="nfc_status_connecting">正在连接发送端…</string>
-    <string name="nfc_status_connecting_peer">正在连接 %1$s…</string>
     <string name="nfc_status_establishing">正在建立直连…</string>
-    <string name="nfc_status_receiving">正在接收文件…</string>
-    <string name="nfc_status_receiving_pct">正在接收 · %1$d%%</string>
     <string name="nfc_received_from">已接收 · %1$s</string>
     <string name="nfc_ready_to_tap">碰一碰即可发送</string>
     <string name="nfc_foreground_ready_hint">碰一碰即可接收文件</string>
-    <string name="nfc_prewarming">正在准备碰一碰…</string>
     <string name="delete">删除</string>
     <string name="copy">复制</string>
     <string name="file_deleted">已删除文件</string>

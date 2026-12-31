@@ -1,13 +1,17 @@
 package moe.reimu.catshare
 
+import android.app.Activity
 import android.app.Application
+import android.os.Bundle
 import android.util.Log
 import moe.reimu.catshare.utils.NotificationUtils
 import moe.reimu.catshare.utils.TAG
+import moe.reimu.catshare.utils.TransferUiState
 import java.util.concurrent.atomic.AtomicBoolean
 
 class MyApplication : Application() {
     private val isBusy = AtomicBoolean()
+    private var startedActivities = 0
 
     override fun onCreate() {
         super.onCreate()
@@ -15,6 +19,30 @@ class MyApplication : Application() {
         instance = this
 
         NotificationUtils.createChannels(this)
+
+        registerActivityLifecycleCallbacks(object : ActivityLifecycleCallbacks {
+            override fun onActivityCreated(activity: Activity, savedInstanceState: Bundle?) {}
+            override fun onActivityStarted(activity: Activity) {
+                startedActivities++
+                TransferUiState.setAppForeground(startedActivities > 0)
+                if (activity is MainActivity) {
+                    TransferUiState.setMainForeground(true)
+                }
+            }
+
+            override fun onActivityResumed(activity: Activity) {}
+            override fun onActivityPaused(activity: Activity) {}
+            override fun onActivityStopped(activity: Activity) {
+                startedActivities = (startedActivities - 1).coerceAtLeast(0)
+                if (activity is MainActivity) {
+                    TransferUiState.setMainForeground(false)
+                }
+                TransferUiState.setAppForeground(startedActivities > 0)
+            }
+
+            override fun onActivitySaveInstanceState(activity: Activity, outState: Bundle) {}
+            override fun onActivityDestroyed(activity: Activity) {}
+        })
     }
 
     fun setBusy() = if (isBusy.compareAndSet(false, true)) {

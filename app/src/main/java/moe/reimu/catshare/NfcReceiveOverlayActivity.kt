@@ -95,10 +95,11 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import moe.reimu.catshare.models.ReceivedFile
 import moe.reimu.catshare.nfc.NfcForegroundDispatch
-import moe.reimu.catshare.nfc.NfcReceiveStage
+import moe.reimu.catshare.nfc.NfcReceiveCompleted
 import moe.reimu.catshare.nfc.NfcReceiveUiState
 import moe.reimu.catshare.services.NfcReceiveService
 import moe.reimu.catshare.ui.theme.CatShareTheme
+import moe.reimu.catshare.utils.MediaPreviewUtils
 import moe.reimu.catshare.utils.TAG
 import kotlin.math.roundToInt
 
@@ -120,34 +121,34 @@ class NfcReceiveOverlayActivity : ComponentActivity() {
         enableEdgeToEdge()
         if (handleIncomingNfcIntent(intent)) return
 
-        val initialStage = NfcReceiveUiState.stage.value
-        if (initialStage !is NfcReceiveStage.Completed) {
+        val initialCompleted = NfcReceiveUiState.completed.value
+        if (initialCompleted == null) {
             finish()
             return
         }
 
         setContent {
             CatShareTheme {
-                val stage by NfcReceiveUiState.stage.collectAsState()
-                val completed = stage as? NfcReceiveStage.Completed
-                if (completed == null) {
+                val completed by NfcReceiveUiState.completed.collectAsState()
+                val snapshot = completed
+                if (snapshot == null) {
                     LaunchedEffect(Unit) { finish() }
                     return@CatShareTheme
                 }
                 NfcReceiveCompletedOverlayScreen(
-                    completed = completed,
+                    completed = snapshot,
                     onDismiss = {
-                        NfcReceiveUiState.reset()
+                        NfcReceiveUiState.clear()
                         finish()
                     },
                     onOpenFiles = { files ->
                         openReceivedFiles(files)
-                        NfcReceiveUiState.reset()
+                        NfcReceiveUiState.clear()
                         finish()
                     },
                     onDeleteFiles = { files ->
                         deleteReceivedFiles(files)
-                        NfcReceiveUiState.reset()
+                        NfcReceiveUiState.clear()
                         finish()
                     },
                     onCopyText = { text ->
@@ -241,7 +242,7 @@ class NfcReceiveOverlayActivity : ComponentActivity() {
 
 @Composable
 private fun NfcReceiveCompletedOverlayScreen(
-    completed: NfcReceiveStage.Completed,
+    completed: NfcReceiveCompleted,
     onDismiss: () -> Unit,
     onOpenFiles: (List<ReceivedFile>) -> Unit,
     onDeleteFiles: (List<ReceivedFile>) -> Unit,
@@ -365,7 +366,7 @@ private fun NfcReceiveCompletedOverlayScreen(
 }
 
 @Composable
-private fun CompletedPreviewCard(completed: NfcReceiveStage.Completed) {
+private fun CompletedPreviewCard(completed: NfcReceiveCompleted) {
     val context = LocalContext.current
     val isText = !completed.textContent.isNullOrEmpty()
     val files = completed.files
@@ -440,7 +441,7 @@ private fun CompletedPreviewCard(completed: NfcReceiveStage.Completed) {
                 ) {
                     if (isImage) {
                         val previewBitmap by produceState<Bitmap?>(initialValue = null, firstFile.uri) {
-                            value = loadSampledBitmap(context, firstFile.uri, maxDim = 960)
+                            value = MediaPreviewUtils.loadSampledBitmap(context, firstFile.uri, maxDim = 960)
                         }
                         val bmp = previewBitmap
                         if (bmp != null) {
@@ -503,7 +504,7 @@ private fun CompletedPreviewCard(completed: NfcReceiveStage.Completed) {
 
 @Composable
 private fun ActionBarContent(
-    completed: NfcReceiveStage.Completed,
+    completed: NfcReceiveCompleted,
     onDelete: () -> Unit,
     onClose: () -> Unit,
     onOpen: () -> Unit,
@@ -587,44 +588,3 @@ private fun ActionBarContent(
         }
     }
 }
-
-internal suspend fun loadSampledBitmap(context: Context, uri: Uri, maxDim: Int): Bitmap? =
-    withContext(Dispatchers.IO) {
-        runCatching {
-            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-            context.contentResolver.openInputStream(uri)?.use {
-                BitmapFactory.decodeStream(it, null, bounds)
-            }
-            val w = bounds.outWidth
-            val h = bounds.outHeight
-            if (w <= 0 || h <= 0) return@runCatching null
-            var sample = 1
-            while (w / sample > maxDim || h / sample > maxDim) {
-                sample *= 2
-            }
-            val opts = BitmapFactory.Options().apply { inSampleSize = sample }
-            val raw = context.contentResolver.openInputStream(uri)?.use {
-                BitmapFactory.decodeStream(it, null, opts)
-            } ?: return@runCatching null
-            val orientation = runCatching {
-                context.contentResolver.openInputStream(uri)?.use { inp ->
-                    android.media.ExifInterface(inp).getAttributeInt(
-                        android.media.ExifInterface.TAG_ORIENTATION,
-                        android.media.ExifInterface.ORIENTATION_NORMAL
-                    )
-                } ?: android.media.ExifInterface.ORIENTATION_NORMAL
-            }.getOrDefault(android.media.ExifInterface.ORIENTATION_NORMAL)
-            val degrees = when (orientation) {
-                android.media.ExifInterface.ORIENTATION_ROTATE_90 -> 90f
-                android.media.ExifInterface.ORIENTATION_ROTATE_180 -> 180f
-                android.media.ExifInterface.ORIENTATION_ROTATE_270 -> 270f
-                else -> 0f
-            }
-            if (degrees == 0f) {
-                raw
-            } else {
-                val matrix = android.graphics.Matrix().apply { postRotate(degrees) }
-                Bitmap.createBitmap(raw, 0, 0, raw.width, raw.height, matrix, true)
-            }
-        }.getOrNull()
-    }

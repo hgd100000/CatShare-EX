@@ -70,7 +70,10 @@ import moe.reimu.catshare.utils.DeviceUtils
 import moe.reimu.catshare.utils.MacAddressProvider
 import moe.reimu.catshare.utils.NotificationUtils
 import moe.reimu.catshare.utils.ProgressCounter
+import moe.reimu.catshare.utils.ActiveTransfer
 import moe.reimu.catshare.utils.TAG
+import moe.reimu.catshare.utils.TransferDirection
+import moe.reimu.catshare.utils.TransferUiState
 import moe.reimu.catshare.utils.awaitWithTimeout
 import moe.reimu.catshare.utils.checkBluetoothPermissions
 import moe.reimu.catshare.utils.checkP2pPermissions
@@ -181,6 +184,32 @@ class NfcSendService : BaseP2pService() {
             ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
         )
 
+        val transferId = "nfc_send_$taskId"
+        val visListener: (Boolean) -> Unit = { isForeground ->
+            if (!isForeground) {
+                val t = TransferUiState.activeTransfer.value
+                if (t != null && t.id == transferId) {
+                    val noti = if (!t.isIndeterminate && t.totalBytes > 0L) {
+                        createTransferProgress(t.totalBytes, t.bytesDone)
+                    } else {
+                        createStatusProgress(t.statusText, null)
+                    }
+                    notificationManager.notify(NotificationUtils.SENDER_FG_ID, noti)
+                }
+            }
+        }
+        TransferUiState.addVisibilityListener(visListener)
+        TransferUiState.updateActiveTransfer(
+            ActiveTransfer(
+                id = transferId,
+                direction = TransferDirection.SENDING,
+                peerName = getString(R.string.nfc_chip_label),
+                statusText = initialStatus,
+                isIndeterminate = true,
+                onCancel = { cancelCurrent() }
+            )
+        )
+
         currentJob = serviceScope.launch {
             try {
                 runNfcSend(
@@ -213,6 +242,8 @@ class NfcSendService : BaseP2pService() {
                     createFailedNotification(e)
                 )
             } finally {
+                TransferUiState.removeVisibilityListener(visListener)
+                TransferUiState.clearActiveTransfer(transferId)
                 stopForeground(STOP_FOREGROUND_DETACH)
                 MyApplication.getInstance().clearBusy()
                 activeGattClient?.disconnect()
@@ -361,10 +392,24 @@ class NfcSendService : BaseP2pService() {
                     }
                     var processed = 0L
                     val progress = ProgressCounter(totalSize) { total, done ->
-                        notificationManager.notify(
-                            NotificationUtils.SENDER_FG_ID,
-                            createTransferProgress(total, done)
+                        TransferUiState.updateActiveTransfer(
+                            ActiveTransfer(
+                                id = "nfc_send_$taskId",
+                                direction = TransferDirection.SENDING,
+                                peerName = getString(R.string.nfc_chip_label),
+                                statusText = getString(R.string.sending),
+                                bytesDone = done,
+                                totalBytes = total,
+                                isIndeterminate = total <= 0L,
+                                onCancel = { cancelCurrent() }
+                            )
                         )
+                        if (!TransferUiState.isAppForeground.value) {
+                            notificationManager.notify(
+                                NotificationUtils.SENDER_FG_ID,
+                                createTransferProgress(total, done)
+                            )
+                        }
                     }
                     call.respondOutputStream(ContentType.Application.Zip, HttpStatusCode.OK) {
                         ZipOutputStream(this).use { zo ->

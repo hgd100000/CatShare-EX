@@ -347,12 +347,17 @@ class OppoNdefHceService : HostApduService() {
                             SW_OK
                         }
                         aid.startsWith(ALLIANCE_AID_PREFIX) || aid == ALLIANCE_AID_V2 -> {
-                            selectedFile = SELECTED_ALLIANCE
-                            lastProtocol = PROTOCOL_ALLIANCE
-                            val count = ++selectCount
-                            Log.i(TAG, "HCE SELECT ALLIANCE AID ($aid) matched (count=$count, hasCreds=${networkName.isNotEmpty()})")
-                            onSelectListener?.invoke(count)
-                            buildAllianceSelectResp()
+                            if (networkName.isEmpty()) {
+                                Log.i(TAG, "HCE SELECT ALLIANCE AID ($aid) ignored while idle (no active P2P group)")
+                                SW_FILE_NOT_FOUND
+                            } else {
+                                selectedFile = SELECTED_ALLIANCE
+                                lastProtocol = PROTOCOL_ALLIANCE
+                                val count = ++selectCount
+                                Log.i(TAG, "HCE SELECT ALLIANCE AID ($aid) matched (count=$count)")
+                                onSelectListener?.invoke(count)
+                                buildAllianceSelectResp()
+                            }
                         }
                         else -> SW_FILE_NOT_FOUND
                     }
