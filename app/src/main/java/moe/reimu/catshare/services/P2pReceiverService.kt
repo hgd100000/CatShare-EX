@@ -68,7 +68,11 @@ import moe.reimu.catshare.models.ReceivedFile
 import moe.reimu.catshare.models.WebSocketMessage
 import moe.reimu.catshare.utils.NotificationUtils
 import moe.reimu.catshare.utils.ProgressCounter
+import moe.reimu.catshare.utils.ActiveTransfer
+import moe.reimu.catshare.utils.PendingConfirmRequest
 import moe.reimu.catshare.utils.TAG
+import moe.reimu.catshare.utils.TransferDirection
+import moe.reimu.catshare.utils.TransferUiState
 import moe.reimu.catshare.utils.awaitWithTimeout
 import moe.reimu.catshare.utils.checkP2pPermissions
 import moe.reimu.catshare.utils.connectSuspend
@@ -203,10 +207,39 @@ class P2pReceiverService : BaseP2pService() {
         )
 
         val localTaskId = Random.nextInt()
+        val transferId = "p2p_recv_$localTaskId"
+        val latestProgressNoti = java.util.concurrent.atomic.AtomicReference<Notification?>(null)
+        val latestAskingNoti = java.util.concurrent.atomic.AtomicReference<Notification?>(null)
+        val visListener: (Boolean) -> Unit = { isForeground ->
+            if (!isForeground) {
+                (latestAskingNoti.get() ?: latestProgressNoti.get())?.let { noti ->
+                    notificationManager.notify(NotificationUtils.RECEIVER_LIVE_ID, noti)
+                }
+            } else if (latestAskingNoti.get() == null || TransferUiState.isMainForeground.value) {
+                notificationManager.cancel(NotificationUtils.RECEIVER_LIVE_ID)
+            }
+        }
+        TransferUiState.addVisibilityListener(visListener)
+        TransferUiState.updateActiveTransfer(
+            ActiveTransfer(
+                id = transferId,
+                direction = TransferDirection.RECEIVING,
+                peerName = getString(R.string.unknown),
+                statusText = getString(R.string.noti_connecting),
+                isIndeterminate = true,
+                onCancel = { cancel(localTaskId) }
+            )
+        )
         val job = serviceScope.launch {
             var postedTerminal = false
             try {
-                runReceive(info, localTaskId)
+                runReceive(
+                    p2pInfo = info,
+                    localTaskId = localTaskId,
+                    transferId = transferId,
+                    onProgressNoti = { latestProgressNoti.set(it) },
+                    onAskingNoti = { latestAskingNoti.set(it) }
+                )
                 postedTerminal = true
             } catch (e: CancelledByUserException) {
                 Log.i(TAG, "Cancelled by user")
@@ -223,6 +256,9 @@ class P2pReceiverService : BaseP2pService() {
                 )
                 postedTerminal = true
             } finally {
+                TransferUiState.removeVisibilityListener(visListener)
+                TransferUiState.clearPendingConfirm(localTaskId)
+                TransferUiState.clearActiveTransfer(transferId)
                 if (!postedTerminal) {
                     notificationManager.cancel(NotificationUtils.RECEIVER_LIVE_ID)
                 }
@@ -479,7 +515,13 @@ class P2pReceiverService : BaseP2pService() {
     }
 
     @SuppressLint("MissingPermission")
-    private suspend fun runReceive(p2pInfo: P2pInfo, localTaskId: Int) = coroutineScope {
+    private suspend fun runReceive(
+        p2pInfo: P2pInfo,
+        localTaskId: Int,
+        transferId: String,
+        onProgressNoti: (Notification?) -> Unit,
+        onAskingNoti: (Notification?) -> Unit
+    ) = coroutineScope {
         val client = HttpClient(OkHttp) {
             install(WebSockets)
             engine {
@@ -542,11 +584,12 @@ class P2pReceiverService : BaseP2pService() {
                     val fileName = sendRequestPayload.getString("fileName")
                     val totalSize = sendRequestPayload.getLong("totalSize")
                     val fileCount = sendRequestPayload.getInt("fileCount")
-                    val textContent = if (sendRequestPayload.has("catShareText")) {
-                        sendRequestPayload.getString("catShareText")
+                    val rawText = if (sendRequestPayload.has("catShareText") && !sendRequestPayload.isNull("catShareText")) {
+                        sendRequestPayload.optString("catShareText").takeIf { it.isNotEmpty() && it != "null" }
                     } else {
                         null
                     }
+                    val textContent = rawText
 
                     val thumbPath = sendRequestPayload.optString("thumbnail")
                     val bigPicture = if (thumbPath.isNotEmpty()) {
@@ -559,8 +602,27 @@ class P2pReceiverService : BaseP2pService() {
 
                     if (!AppSettings(this@P2pReceiverService).autoAccept) {
                         val timeoutSeconds = 30
-                        updateLiveNotification(
-                            createAskingNotification(
+                        val sendAction: (String) -> Unit = { action ->
+                            sendBroadcast(
+                                Intent(action).setPackage(packageName).putExtra("taskId", localTaskId)
+                            )
+                        }
+                        val postConfirmState: (Int, Boolean) -> Unit = { sec, onlyAlertOnce ->
+                            TransferUiState.setPendingConfirm(
+                                PendingConfirmRequest(
+                                    taskId = localTaskId,
+                                    senderName = senderName,
+                                    fileName = fileName,
+                                    fileCount = fileCount,
+                                    totalSize = totalSize,
+                                    thumbnail = bigPicture,
+                                    textContent = textContent,
+                                    remainingSeconds = sec,
+                                    onAccept = { sendAction(ACTION_ACCEPTED) },
+                                    onReject = { sendAction(ACTION_DISMISSED) }
+                                )
+                            )
+                            val asking = createAskingNotification(
                                 localTaskId,
                                 senderName,
                                 fileName,
@@ -568,27 +630,21 @@ class P2pReceiverService : BaseP2pService() {
                                 totalSize,
                                 bigPicture,
                                 textContent,
-                                remainingSeconds = timeoutSeconds,
-                                onlyAlertOnce = false
+                                remainingSeconds = sec,
+                                onlyAlertOnce = onlyAlertOnce
                             )
-                        )
+                            onAskingNoti(asking)
+                            if (!TransferUiState.isMainForeground.value) {
+                                updateLiveNotification(asking)
+                            }
+                        }
+
+                        postConfirmState(timeoutSeconds, false)
 
                         val countdownJob = launch {
                             for (sec in (timeoutSeconds - 1) downTo 1) {
                                 delay(1000L)
-                                updateLiveNotification(
-                                    createAskingNotification(
-                                        localTaskId,
-                                        senderName,
-                                        fileName,
-                                        fileCount,
-                                        totalSize,
-                                        bigPicture,
-                                        textContent,
-                                        remainingSeconds = sec,
-                                        onlyAlertOnce = true
-                                    )
-                                )
+                                postConfirmState(sec, true)
                             }
                         }
 
@@ -598,6 +654,8 @@ class P2pReceiverService : BaseP2pService() {
                             }
                         } finally {
                             countdownJob.cancel()
+                            onAskingNoti(null)
+                            TransferUiState.clearPendingConfirm(localTaskId)
                         }
 
                         if (userResponse != true) {
@@ -615,7 +673,14 @@ class P2pReceiverService : BaseP2pService() {
                         val cm = getSystemService(ClipboardManager::class.java)
                         cm.setPrimaryClip(ClipData.newPlainText("Shared Text", textContent))
 
-                        updateLiveNotification(createTextCopiedNotification(senderName, textContent))
+                        TransferUiState.addReceivedCard(
+                            peerName = senderName,
+                            files = emptyList(),
+                            textContent = textContent
+                        )
+                        if (!TransferUiState.isMainForeground.value) {
+                            updateLiveNotification(createTextCopiedNotification(senderName, textContent))
+                        }
                         showTextCopiedToast()
 
                         received.set(true)
@@ -624,11 +689,25 @@ class P2pReceiverService : BaseP2pService() {
                         return@async
                     }
 
-                    updateLiveNotification(
-                        createProgressNotification(
-                            localTaskId, senderName, totalSize, null
+                    val initialProgressNoti = createProgressNotification(
+                        localTaskId, senderName, totalSize, null
+                    )
+                    onProgressNoti(initialProgressNoti)
+                    TransferUiState.updateActiveTransfer(
+                        ActiveTransfer(
+                            id = transferId,
+                            direction = TransferDirection.RECEIVING,
+                            peerName = senderName,
+                            statusText = getString(R.string.receiving),
+                            bytesDone = 0L,
+                            totalBytes = totalSize,
+                            isIndeterminate = totalSize <= 0L,
+                            onCancel = { cancel(localTaskId) }
                         )
                     )
+                    if (!TransferUiState.isAppForeground.value) {
+                        updateLiveNotification(initialProgressNoti)
+                    }
 
                     val downloadUrl = "https://${hostPort}/download?taskId=${taskId}"
 
@@ -640,14 +719,28 @@ class P2pReceiverService : BaseP2pService() {
                         val ist = downloadRes.bodyAsChannel().toInputStream()
 
                         val progress = ProgressCounter(totalSize) { total, processed ->
-                            updateLiveNotification(
-                                createProgressNotification(
-                                    localTaskId,
-                                    senderName,
-                                    total,
-                                    processed
+                            TransferUiState.updateActiveTransfer(
+                                ActiveTransfer(
+                                    id = transferId,
+                                    direction = TransferDirection.RECEIVING,
+                                    peerName = senderName,
+                                    statusText = getString(R.string.receiving),
+                                    bytesDone = processed,
+                                    totalBytes = total,
+                                    isIndeterminate = total <= 0L,
+                                    onCancel = { cancel(localTaskId) }
                                 )
                             )
+                            val noti = createProgressNotification(
+                                localTaskId,
+                                senderName,
+                                total,
+                                processed
+                            )
+                            onProgressNoti(noti)
+                            if (!TransferUiState.isAppForeground.value) {
+                                updateLiveNotification(noti)
+                            }
                         }
 
                         ZipInputStream(ist).use { zipStream ->
@@ -656,13 +749,50 @@ class P2pReceiverService : BaseP2pService() {
                     }
 
                     if (files.isNotEmpty()) {
-                        // Allow ColorOS / Android 16 ProgressStyle bar animation to finish reaching 100%
-                        delay(700L)
-                        notificationManager.notify(
-                            NotificationUtils.RECEIVER_LIVE_ID, createCompletedNotification(
-                                localTaskId, senderName, files, files.size != fileCount
+                        val extractedText = if (files.size == 1 &&
+                            (files[0].name.equals("sharedText.txt", ignoreCase = true) ||
+                                (files[0].mimeType.startsWith("text/") &&
+                                    (sendRequestPayload.optString("type").equals("text", ignoreCase = true) ||
+                                        files[0].name.startsWith("sharedText", ignoreCase = true))))
+                        ) {
+                            runCatching {
+                                contentResolver.openInputStream(files[0].uri)?.bufferedReader(Charsets.UTF_8)?.use {
+                                    it.readText()
+                                }?.takeIf { it.isNotEmpty() }
+                            }.getOrNull()
+                        } else {
+                            null
+                        }
+
+                        if (extractedText != null) {
+                            runCatching { contentResolver.delete(files[0].uri, null, null) }
+                            val cm = getSystemService(ClipboardManager::class.java)
+                            cm.setPrimaryClip(ClipData.newPlainText("Shared Text", extractedText))
+                            TransferUiState.addReceivedCard(
+                                peerName = senderName,
+                                files = emptyList(),
+                                textContent = extractedText
                             )
-                        )
+                            if (!TransferUiState.isMainForeground.value) {
+                                updateLiveNotification(createTextCopiedNotification(senderName, extractedText))
+                            }
+                            showTextCopiedToast()
+                        } else {
+                            TransferUiState.addReceivedCard(
+                                peerName = senderName,
+                                files = files,
+                                isPartial = files.size != fileCount
+                            )
+                            if (!TransferUiState.isMainForeground.value) {
+                                // Allow ColorOS / Android 16 ProgressStyle bar animation to finish reaching 100%
+                                delay(700L)
+                                notificationManager.notify(
+                                    NotificationUtils.RECEIVER_LIVE_ID, createCompletedNotification(
+                                        localTaskId, senderName, files, files.size != fileCount
+                                    )
+                                )
+                            }
+                        }
                         received.set(true)
                         wsSession.sendStatusIgnoreException(99, taskId, 1, "ok")
                         delay(1000)

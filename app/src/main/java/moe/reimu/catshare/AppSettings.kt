@@ -61,6 +61,12 @@ class AppSettings(private val context: Context) {
             prefs.edit { putBoolean("directShareEnabled", value) }
         }
 
+    var nfcEnabled: Boolean
+        get() = prefs.getBoolean("nfcEnabled", true)
+        set(value) {
+            prefs.edit { putBoolean("nfcEnabled", value) }
+        }
+
     var broadcastBrandPreset: String
         get() = prefs.getString("broadcastBrandPreset", BRAND_AUTO) ?: BRAND_AUTO
         set(value) {

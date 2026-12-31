@@ -32,4 +32,17 @@ class MacAddressService: IMacAddressService.Stub() {
         }
         return null
     }
+
+    override fun execCommand(command: String): String {
+        return try {
+            val process = ProcessBuilder("sh", "-c", command)
+                .redirectErrorStream(true)
+                .start()
+            val output = process.inputStream.bufferedReader().use { it.readText() }.trim()
+            val exitCode = process.waitFor()
+            "exit=$exitCode\n$output"
+        } catch (e: Exception) {
+            "exit=-1\n${e.message ?: e.javaClass.simpleName}"
+        }
+    }
 }
