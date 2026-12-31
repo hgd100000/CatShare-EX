@@ -115,4 +115,19 @@
     <string name="nfc_connecting_peer">Connecting via NFC handshake…</string>
     <string name="nfc_tap_timeout">Timed out waiting for NFC tap</string>
     <string name="nfc_chip_label">NFC</string>
+    <string name="nfc_status_preparing">Preparing to receive…</string>
+    <string name="nfc_status_connecting">Connecting to sender…</string>
+    <string name="nfc_status_connecting_peer">Connecting to %1$s…</string>
+    <string name="nfc_status_establishing">Establishing direct link…</string>
+    <string name="nfc_status_receiving">Receiving files…</string>
+    <string name="nfc_status_receiving_pct">Receiving · %1$d%%</string>
+    <string name="nfc_received_from">Received · %1$s</string>
+    <string name="nfc_ready_to_tap">Tap to send</string>
+    <string name="nfc_foreground_ready_hint">Hold phones back-to-back to receive</string>
+    <string name="nfc_prewarming">Preparing NFC…</string>
+    <string name="delete">Delete</string>
+    <string name="copy">Copy</string>
+    <string name="file_deleted">File deleted</string>
+    <string name="file_delete_failed">Could not delete file</string>
+    <string name="shared_text_label">Shared text</string>
 </resources>

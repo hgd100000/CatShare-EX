@@ -43,6 +43,9 @@ import moe.reimu.catshare.R
 import moe.reimu.catshare.exceptions.CancelledByUserException
 import moe.reimu.catshare.exceptions.ExceptionWithMessage
 import moe.reimu.catshare.models.ReceivedFile
+import moe.reimu.catshare.NfcReceiveOverlayActivity
+import moe.reimu.catshare.nfc.NfcReceiveStage
+import moe.reimu.catshare.nfc.NfcReceiveUiState
 import moe.reimu.catshare.nfc.NfcTransferCoordinator
 import moe.reimu.catshare.nfc.PrivilegedWifiController
 import moe.reimu.catshare.nfc.transport.IosGattClient
@@ -137,21 +140,43 @@ class NfcReceiveService : Service() {
 
         val localTaskId = Random.nextInt()
         val generation = NfcTransferCoordinator.nextGeneration()
+        NfcReceiveUiState.update(NfcReceiveStage.Preparing(devName))
         currentJob = serviceScope.launch {
             try {
                 val files = runNfcReceive(localTaskId, code, devName, generation)
+                val textContent = extractSharedTextIfSingle(files)
+                NfcReceiveUiState.update(
+                    NfcReceiveStage.Completed(
+                        peerName = devName,
+                        files = files,
+                        textContent = textContent
+                    )
+                )
+                runCatching { NfcReceiveOverlayActivity.launch(this@NfcReceiveService) }
                 delay(700L)
                 notificationManager.notify(
                     NotificationUtils.RECEIVER_LIVE_ID,
                     createCompletedNotification(localTaskId, devName, files)
                 )
             } catch (e: CancelledByUserException) {
+                NfcReceiveUiState.update(
+                    NfcReceiveStage.Failed(
+                        getString(
+                            if (e.isRemote) R.string.cancelled_by_user_remote else R.string.cancelled_by_user_local
+                        )
+                    )
+                )
                 notificationManager.notify(
                     NotificationUtils.RECEIVER_LIVE_ID,
                     createFailedNotification(e)
                 )
             } catch (e: Throwable) {
                 Log.e(TAG, "NFC receive failed", e)
+                val msg = when (e) {
+                    is ExceptionWithMessage -> e.getMessage(this@NfcReceiveService)
+                    else -> getString(R.string.noti_recv_interrupted)
+                }
+                NfcReceiveUiState.update(NfcReceiveStage.Failed(msg))
                 notificationManager.notify(
                     NotificationUtils.RECEIVER_LIVE_ID,
                     createFailedNotification(e)
@@ -183,6 +208,7 @@ class NfcReceiveService : Service() {
             NotificationUtils.RECEIVER_LIVE_ID,
             createStatusProgressNotification(localTaskId, devName, getString(R.string.nfc_connecting_peer))
         )
+        NfcReceiveUiState.update(NfcReceiveStage.Connecting(devName))
 
         val excludedAddrs = mutableSetOf<String>()
         var gatt: IosGattClient? = null
@@ -266,6 +292,7 @@ class NfcReceiveService : Service() {
             NotificationUtils.RECEIVER_LIVE_ID,
             createProgressNotification(localTaskId, devName, 0L, null)
         )
+        NfcReceiveUiState.update(NfcReceiveStage.EstablishingLink(devName))
 
         val wifiController = PrivilegedWifiController(this)
         val wifiResult = wifiController.connect(ssid, psk, expectedGatewayIp = hostIp.takeIf { it.isNotBlank() })
@@ -288,6 +315,7 @@ class NfcReceiveService : Service() {
 
         val wsResult = CompletableDeferred<Triple<Boolean, String, List<ReceivedFile>>>()
         val counter = ProgressCounter(0L) { total, done ->
+            NfcReceiveUiState.update(NfcReceiveStage.Receiving(devName, done, total))
             notificationManager.notify(
                 NotificationUtils.RECEIVER_LIVE_ID,
                 createProgressNotification(localTaskId, devName, total, done)
@@ -302,6 +330,7 @@ class NfcReceiveService : Service() {
                 val activeCounter = if (total > 0L && total != lastTotal) {
                     lastTotal = total
                     ProgressCounter(total) { t, d ->
+                        NfcReceiveUiState.update(NfcReceiveStage.Receiving(devName, d, t))
                         notificationManager.notify(
                             NotificationUtils.RECEIVER_LIVE_ID,
                             createProgressNotification(localTaskId, devName, t, d)
@@ -553,6 +582,21 @@ class NfcReceiveService : Service() {
         return NotificationUtils.applyLiveUpdateStatus(b, getString(R.string.live_update_failed)).build()
     }
 
+    private fun extractSharedTextIfSingle(files: List<ReceivedFile>): String? {
+        if (files.size != 1) return null
+        val rf = files.first()
+        if (!rf.mimeType.startsWith("text/") && !rf.name.endsWith(".txt", ignoreCase = true)) {
+            return null
+        }
+        return runCatching {
+            contentResolver.openInputStream(rf.uri)?.use { inp ->
+                val buf = ByteArray(16 * 1024)
+                val n = inp.read(buf)
+                if (n > 0) String(buf, 0, n, Charsets.UTF_8).trim().takeIf { it.isNotEmpty() } else null
+            }
+        }.getOrNull()
+    }
+
     private data class Quad<A, B, C, D>(val a: A, val b: B, val c: C, val d: D)
 
     override fun onDestroy() {
@@ -572,6 +616,10 @@ class NfcReceiveService : Service() {
                 putExtra(EXTRA_DEV_NAME, deviceName ?: "")
             }
             ContextCompat.startForegroundService(context, intent)
+        }
+
+        fun cancel(context: Context) {
+            context.sendBroadcast(Intent(ACTION_CANCEL).setPackage(context.packageName))
         }
     }
 }

@@ -40,10 +40,11 @@ class OppoNdefHceService : HostApduService() {
         private const val FILE_ID_CC = "E103"
         private const val FILE_ID_NDEF = "E104"
 
-        // Mutual Transmission Alliance SELECT response: header 0xA44A + TLV_INTENT_TYPE(9, len=1, val=1 share)
-        private val ALLIANCE_SELECT_RESP = byteArrayOf(
-            0xA4.toByte(), 0x4A, 0x09, 0x01, 0x01, 0x90.toByte(), 0x00
-        )
+        // Mutual Transmission Alliance SELECT response: header 0xA44A + TLV_INTENT_TYPE(9, len=1, val=1 share / 0 idle)
+        private fun buildAllianceSelectResp(): ByteArray {
+            val intentVal: Byte = if (networkName.isNotEmpty()) 0x01 else 0x00
+            return byteArrayOf(0xA4.toByte(), 0x4A, 0x09, 0x01, intentVal, 0x90.toByte(), 0x00)
+        }
 
         // Standard NFC Forum Type 4 Tag v2.0 Capability Container (15 bytes)
         private val CC_FILE = byteArrayOf(
@@ -234,7 +235,7 @@ class OppoNdefHceService : HostApduService() {
             nameBytes.copyInto(name16, 0, 0, minOf(nameBytes.size, 16))
             writeTlv(out, 6, name16) // deviceName (16B UTF-8, null-padded)
             writeTlv(out, 7, byteArrayOf(0x03)) // deviceStatus = BT(1) | WIFI(2)
-            writeTlv(out, 9, byteArrayOf(0x01)) // intentType = 1 (share)
+            writeTlv(out, 9, byteArrayOf(if (networkName.isNotEmpty()) 0x01 else 0x00)) // intentType: 1=share, 0=idle
             writeTlv(out, 16, byteArrayOf(0x0B)) // connectionAbility = GO|GC|HOTSPOT
             writeTlv(out, 17, byteArrayOf(0x07)) // connectionStatus = 2.4G|5G|6G
             // Common 5GHz P2P channel list (opClass 115 ch 36,40,44,48 + opClass 124 ch 149,153,157,161,165)
@@ -349,9 +350,9 @@ class OppoNdefHceService : HostApduService() {
                             selectedFile = SELECTED_ALLIANCE
                             lastProtocol = PROTOCOL_ALLIANCE
                             val count = ++selectCount
-                            Log.i(TAG, "HCE SELECT ALLIANCE AID ($aid) matched (count=$count)")
+                            Log.i(TAG, "HCE SELECT ALLIANCE AID ($aid) matched (count=$count, hasCreds=${networkName.isNotEmpty()})")
                             onSelectListener?.invoke(count)
-                            ALLIANCE_SELECT_RESP
+                            buildAllianceSelectResp()
                         }
                         else -> SW_FILE_NOT_FOUND
                     }

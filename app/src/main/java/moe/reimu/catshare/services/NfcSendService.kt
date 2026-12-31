@@ -141,6 +141,11 @@ class NfcSendService : BaseP2pService() {
         super.onStartCommand(intent, flags, startId)
         val files = intent?.getParcelableArrayListExtra<FileInfo>(EXTRA_FILES)
         val alreadyTapped = intent?.getBooleanExtra(EXTRA_ALREADY_TAPPED, false) == true
+        val reusePrewarmed = intent?.getBooleanExtra(EXTRA_REUSE_PREWARMED, false) == true
+        val prewarmSsid = intent?.getStringExtra(EXTRA_PREWARM_SSID)
+        val prewarmPsk = intent?.getStringExtra(EXTRA_PREWARM_PSK)
+        val prewarmFreq = intent?.getIntExtra(EXTRA_PREWARM_FREQ, 0) ?: 0
+        val prewarmMac = intent?.getStringExtra(EXTRA_PREWARM_MAC)
         val initialStatus = getString(
             if (alreadyTapped) R.string.nfc_connecting_peer else R.string.nfc_waiting_tap
         )
@@ -178,7 +183,17 @@ class NfcSendService : BaseP2pService() {
 
         currentJob = serviceScope.launch {
             try {
-                runNfcSend(taskId, files, generation, alreadyTapped)
+                runNfcSend(
+                    taskId = taskId,
+                    files = files,
+                    generation = generation,
+                    alreadyTapped = alreadyTapped,
+                    reusePrewarmed = reusePrewarmed,
+                    prewarmSsid = prewarmSsid,
+                    prewarmPsk = prewarmPsk,
+                    prewarmFreq = prewarmFreq,
+                    prewarmMac = prewarmMac
+                )
                 if (files.any { it.textContent == null }) {
                     delay(700L)
                 }
@@ -216,7 +231,12 @@ class NfcSendService : BaseP2pService() {
         taskId: Int,
         files: List<FileInfo>,
         generation: Long,
-        alreadyTapped: Boolean
+        alreadyTapped: Boolean,
+        reusePrewarmed: Boolean = false,
+        prewarmSsid: String? = null,
+        prewarmPsk: String? = null,
+        prewarmFreq: Int = 0,
+        prewarmMac: String? = null
     ) {
         val settings = AppSettings(this)
         val totalSize = files.sumOf { it.size }
@@ -224,29 +244,33 @@ class NfcSendService : BaseP2pService() {
         val taskIdStr = taskId.toString()
         val mimeType = files.map { it.mimeType }.distinct().singleOrNull() ?: "*/*"
 
-        // Ensure uppercase HCE identity before waiting for tap
+        // Ensure uppercase HCE identity before waiting for tap (preserve prewarmed creds when reusing)
         val btMac = OppoNdefHceService.resolveBtMacBlocking(this)
         OppoNdefHceService.topActivityPackageName = BuildConfig.APPLICATION_ID
         OppoNdefHceService.deviceName = settings.deviceName
         OppoNdefHceService.fileCount = fileCount.coerceAtLeast(1)
-        OppoNdefHceService.networkName = ""
-        OppoNdefHceService.networkPwd = ""
-        OppoNdefHceService.networkFreq = 0
-        OppoNdefHceService.p2pMac = ""
         OppoNdefHceService.httpServerPort = NFC_SERVER_PORT
-        OppoNdefHceService.invalidate()
-        Log.i(TAG, "NfcSendService HCE btMac=$btMac fileCount=$fileCount (alreadyTapped=$alreadyTapped)")
+        if (!reusePrewarmed || prewarmSsid.isNullOrBlank()) {
+            OppoNdefHceService.networkName = ""
+            OppoNdefHceService.networkPwd = ""
+            OppoNdefHceService.networkFreq = 0
+            OppoNdefHceService.p2pMac = ""
+            OppoNdefHceService.invalidate()
+        }
+        Log.i(TAG, "NfcSendService HCE btMac=$btMac fileCount=$fileCount (alreadyTapped=$alreadyTapped reuse=$reusePrewarmed)")
 
         val startReadCount = OppoNdefHceService.ndefReadCount
         val tapReceived = CompletableDeferred<Unit>()
-        val listener: (Int) -> Unit = { count ->
-            if (count > startReadCount && NfcTransferCoordinator.isCurrent(generation)) {
-                tapReceived.complete(Unit)
+        if (alreadyTapped && reusePrewarmed && !prewarmSsid.isNullOrBlank()) {
+            // Peer already received our prewarmed group creds via Alliance APDU
+            tapReceived.complete(Unit)
+        } else {
+            val listener: (Int) -> Unit = { count ->
+                if (count > startReadCount && NfcTransferCoordinator.isCurrent(generation)) {
+                    tapReceived.complete(Unit)
+                }
             }
-        }
-        OppoNdefHceService.onNdefReadCompleteListener = listener
-        if (alreadyTapped) {
-            Log.i(TAG, "NfcSendService alreadyTapped=true; will create P2P group and await fresh credentials exchange")
+            OppoNdefHceService.onNdefReadCompleteListener = listener
         }
 
         val taskObj = JSONObject()
@@ -379,27 +403,47 @@ class NfcSendService : BaseP2pService() {
         activeServer = server
         try {
             server.start()
-            val groupInfo = p2pManager.requestGroupInfo(p2pChannel)
-            if (groupInfo != null) {
-                p2pManager.removeGroupSuspend(p2pChannel)
-            }
-            val ssid = "DIRECT-${DeviceUtils.getRandomChars(8)}"
-            val psk = DeviceUtils.getRandomChars(8)
-            val config = WifiP2pConfig.Builder()
-                .setGroupOperatingBand(WifiP2pConfig.GROUP_OWNER_BAND_AUTO)
-                .setNetworkName(ssid)
-                .setPassphrase(psk)
-                .enablePersistentMode(false)
-                .build()
+            val existingGroup = p2pManager.requestGroupInfo(p2pChannel)
+            val ssid: String
+            val psk: String
+            val freq: Int
+            val ourMac: String
+            if (reusePrewarmed &&
+                !prewarmSsid.isNullOrBlank() &&
+                !prewarmPsk.isNullOrBlank() &&
+                existingGroup != null &&
+                existingGroup.isGroupOwner &&
+                existingGroup.networkName == prewarmSsid
+            ) {
+                ssid = prewarmSsid
+                psk = prewarmPsk
+                freq = existingGroup.frequency.takeIf { it > 0 } ?: prewarmFreq.takeIf { it > 0 } ?: 5220
+                ourMac = prewarmMac?.takeIf { it.isNotBlank() }
+                    ?: MacAddressProvider.getP2pDeviceAddress(this, p2pManager, p2pChannel).address
+                    ?: "02:00:00:00:00:00"
+                Log.i(TAG, "NfcSendService reusing prewarmed P2P group ssid=$ssid freq=$freq")
+            } else {
+                if (existingGroup != null) {
+                    p2pManager.removeGroupSuspend(p2pChannel)
+                }
+                ssid = "DIRECT-${DeviceUtils.getRandomChars(8)}"
+                psk = DeviceUtils.getRandomChars(8)
+                val config = WifiP2pConfig.Builder()
+                    .setGroupOperatingBand(WifiP2pConfig.GROUP_OWNER_BAND_AUTO)
+                    .setNetworkName(ssid)
+                    .setPassphrase(psk)
+                    .enablePersistentMode(false)
+                    .build()
 
-            groupInfoFuture = CompletableDeferred()
-            p2pManager.createGroupSuspend(p2pChannel, config)
-            val group = groupInfoFuture.awaitWithTimeout(
-                Duration.ofSeconds(8), "Waiting for P2P group", R.string.error_p2p_failed
-            )
-            val macRes = MacAddressProvider.getP2pDeviceAddress(this, p2pManager, p2pChannel)
-            val ourMac = macRes.address ?: "02:00:00:00:00:00"
-            val freq = group.frequency.takeIf { it > 0 } ?: 5220
+                groupInfoFuture = CompletableDeferred()
+                p2pManager.createGroupSuspend(p2pChannel, config)
+                val group = groupInfoFuture.awaitWithTimeout(
+                    Duration.ofSeconds(8), "Waiting for P2P group", R.string.error_p2p_failed
+                )
+                val macRes = MacAddressProvider.getP2pDeviceAddress(this, p2pManager, p2pChannel)
+                ourMac = macRes.address ?: "02:00:00:00:00:00"
+                freq = group.frequency.takeIf { it > 0 } ?: 5220
+            }
 
             OppoNdefHceService.networkName = ssid
             OppoNdefHceService.networkPwd = psk
@@ -677,15 +721,34 @@ class NfcSendService : BaseP2pService() {
         private const val NFC_SERVER_PORT = 8959
         private const val EXTRA_FILES = "files"
         private const val EXTRA_ALREADY_TAPPED = "already_tapped"
+        private const val EXTRA_REUSE_PREWARMED = "reuse_prewarmed"
+        private const val EXTRA_PREWARM_SSID = "prewarm_ssid"
+        private const val EXTRA_PREWARM_PSK = "prewarm_psk"
+        private const val EXTRA_PREWARM_FREQ = "prewarm_freq"
+        private const val EXTRA_PREWARM_MAC = "prewarm_mac"
         private val ACTION_CANCEL = "${BuildConfig.APPLICATION_ID}.NFC_CANCEL_SEND"
         private val keyStoreLock = Any()
         @Volatile
         private var cachedKeyStore: KeyStore? = null
 
-        fun start(context: Context, files: List<FileInfo>, alreadyTapped: Boolean = false) {
+        fun start(
+            context: Context,
+            files: List<FileInfo>,
+            alreadyTapped: Boolean = false,
+            reusePrewarmed: Boolean = false,
+            prewarmSsid: String? = null,
+            prewarmPsk: String? = null,
+            prewarmFreq: Int = 0,
+            prewarmMac: String? = null
+        ) {
             val intent = Intent(context, NfcSendService::class.java).apply {
                 putParcelableArrayListExtra(EXTRA_FILES, ArrayList(files))
                 putExtra(EXTRA_ALREADY_TAPPED, alreadyTapped)
+                putExtra(EXTRA_REUSE_PREWARMED, reusePrewarmed)
+                if (!prewarmSsid.isNullOrBlank()) putExtra(EXTRA_PREWARM_SSID, prewarmSsid)
+                if (!prewarmPsk.isNullOrBlank()) putExtra(EXTRA_PREWARM_PSK, prewarmPsk)
+                if (prewarmFreq > 0) putExtra(EXTRA_PREWARM_FREQ, prewarmFreq)
+                if (!prewarmMac.isNullOrBlank()) putExtra(EXTRA_PREWARM_MAC, prewarmMac)
                 val readableUris = files.map { it.uri }.filter { it != android.net.Uri.EMPTY }
                 if (readableUris.isNotEmpty()) {
                     val clip = android.content.ClipData.newUri(
