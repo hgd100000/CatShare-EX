@@ -227,20 +227,26 @@ class NfcSendService : BaseP2pService() {
         // Ensure uppercase HCE identity before waiting for tap
         val btMac = OppoNdefHceService.resolveBtMacBlocking(this)
         OppoNdefHceService.topActivityPackageName = BuildConfig.APPLICATION_ID
+        OppoNdefHceService.deviceName = settings.deviceName
+        OppoNdefHceService.fileCount = fileCount.coerceAtLeast(1)
+        OppoNdefHceService.networkName = ""
+        OppoNdefHceService.networkPwd = ""
+        OppoNdefHceService.networkFreq = 0
+        OppoNdefHceService.p2pMac = ""
+        OppoNdefHceService.httpServerPort = NFC_SERVER_PORT
         OppoNdefHceService.invalidate()
-        Log.i(TAG, "NfcSendService HCE btMac=$btMac (alreadyTapped=$alreadyTapped)")
+        Log.i(TAG, "NfcSendService HCE btMac=$btMac fileCount=$fileCount (alreadyTapped=$alreadyTapped)")
 
         val startReadCount = OppoNdefHceService.ndefReadCount
         val tapReceived = CompletableDeferred<Unit>()
-        if (alreadyTapped) {
-            tapReceived.complete(Unit)
-        } else {
-            val listener: (Int) -> Unit = { count ->
-                if (count > startReadCount && NfcTransferCoordinator.isCurrent(generation)) {
-                    tapReceived.complete(Unit)
-                }
+        val listener: (Int) -> Unit = { count ->
+            if (count > startReadCount && NfcTransferCoordinator.isCurrent(generation)) {
+                tapReceived.complete(Unit)
             }
-            OppoNdefHceService.onNdefReadCompleteListener = listener
+        }
+        OppoNdefHceService.onNdefReadCompleteListener = listener
+        if (alreadyTapped) {
+            Log.i(TAG, "NfcSendService alreadyTapped=true; will create P2P group and await fresh credentials exchange")
         }
 
         val taskObj = JSONObject()
@@ -395,6 +401,13 @@ class NfcSendService : BaseP2pService() {
             val ourMac = macRes.address ?: "02:00:00:00:00:00"
             val freq = group.frequency.takeIf { it > 0 } ?: 5220
 
+            OppoNdefHceService.networkName = ssid
+            OppoNdefHceService.networkPwd = psk
+            OppoNdefHceService.networkFreq = freq
+            OppoNdefHceService.p2pMac = ourMac
+            OppoNdefHceService.httpServerPort = NFC_SERVER_PORT
+            OppoNdefHceService.invalidate()
+
             // Wait for fresh NFC tap (complete NDEF read on HCE)
             withTimeoutOrNull(60_000L) { tapReceived.await() }
                 ?: throw ExceptionWithMessage("NFC tap timeout", IllegalStateException("NFC tap timeout"), R.string.nfc_tap_timeout)
@@ -403,32 +416,36 @@ class NfcSendService : BaseP2pService() {
                 NotificationUtils.SENDER_FG_ID,
                 createStatusProgress(getString(R.string.nfc_connecting_peer), null)
             )
-            // Give peer OShare 600ms after finishing NDEF read to start 0x3331 BLE advertising
-            delay(600L)
+            if (OppoNdefHceService.lastProtocol == OppoNdefHceService.PROTOCOL_ALLIANCE &&
+                OppoNdefHceService.lastServedSsid == ssid
+            ) {
+                Log.i(TAG, "Alliance NFC path matched (ssid=$ssid); skipping BLE 0x3331 scan and awaiting WS on :$NFC_SERVER_PORT")
+            } else {
+                // Legacy NDEF (app/ptctouch) path: give peer OShare 600ms to start 0x3331 BLE advertising
+                delay(600L)
+                val peerAddr = scanForOsharePeer(timeoutMs = 18_000L)
+                    ?: throw ExceptionWithMessage("Peer BLE not found", IllegalStateException("Peer BLE not found"), R.string.error_bt_failed)
 
-            // Scan for tapped peer advertising 0x3331 (filtering out distant background tablets)
-            val peerAddr = scanForOsharePeer(timeoutMs = 18_000L)
-                ?: throw ExceptionWithMessage("Peer BLE not found", IllegalStateException("Peer BLE not found"), R.string.error_bt_failed)
-
-            val gattResult = CompletableDeferred<Pair<Boolean, String>>()
-            val client = OshareGattClient(
-                context = this,
-                mac = peerAddr,
-                ourMac = ourMac,
-                ourSsid = ssid,
-                ourPsk = psk,
-                ourFreq = freq,
-                serverPort = NFC_SERVER_PORT
-            ) { ok, reason ->
-                gattResult.complete(ok to reason)
-            }
-            activeGattClient = client
-            client.connect()
-            val (ok, reason) = gattResult.awaitWithTimeout(
-                Duration.ofSeconds(20), "NFC GATT handshake", R.string.error_bt_failed
-            )
-            if (!ok) {
-                throw IllegalStateException(reason)
+                val gattResult = CompletableDeferred<Pair<Boolean, String>>()
+                val client = OshareGattClient(
+                    context = this,
+                    mac = peerAddr,
+                    ourMac = ourMac,
+                    ourSsid = ssid,
+                    ourPsk = psk,
+                    ourFreq = freq,
+                    serverPort = NFC_SERVER_PORT
+                ) { ok, reason ->
+                    gattResult.complete(ok to reason)
+                }
+                activeGattClient = client
+                client.connect()
+                val (ok, reason) = gattResult.awaitWithTimeout(
+                    Duration.ofSeconds(20), "NFC GATT handshake", R.string.error_bt_failed
+                )
+                if (!ok) {
+                    throw IllegalStateException(reason)
+                }
             }
 
             notificationManager.notify(
@@ -473,6 +490,12 @@ class NfcSendService : BaseP2pService() {
             delay(600L)
         } finally {
             OppoNdefHceService.onNdefReadCompleteListener = null
+            OppoNdefHceService.networkName = ""
+            OppoNdefHceService.networkPwd = ""
+            OppoNdefHceService.networkFreq = 0
+            OppoNdefHceService.p2pMac = ""
+            OppoNdefHceService.lastServedSsid = ""
+            OppoNdefHceService.invalidate()
             wsCloseFuture.complete(Unit)
             activeGattClient?.disconnect()
             activeGattClient = null
@@ -517,7 +540,7 @@ class NfcSendService : BaseP2pService() {
                         if (addr.isNullOrBlank() || !cont.isActive) return
                         val rssi = result.rssi
                         val elapsed = System.currentTimeMillis() - startedAt
-                        val minRssi = if (elapsed < 8_000L) -70 else -78
+                        val minRssi = if (elapsed < 8_000L) -62 else -68
                         Log.d(TAG, "NFC TX BLE scan hit: addr=$addr rssi=$rssi minRssi=$minRssi")
                         if (rssi < minRssi) return
                         synchronized(candidates) {

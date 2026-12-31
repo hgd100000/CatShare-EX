@@ -31,11 +31,19 @@ class OppoNdefHceService : HostApduService() {
 
     companion object {
         private const val NDEF_AID_V2 = "D2760000850101"
+        private const val ALLIANCE_AID_PREFIX = "A000000978"
+        private const val ALLIANCE_AID_V2 = "D15600015101"
         private const val SELECT_APP_PREFIX = "00A40400"
         private const val SELECT_FILE_PREFIX = "00A4000C"
         private const val READ_BINARY_PREFIX = "00B0"
+        private const val ALLIANCE_EXCHANGE_PREFIX = "00CAA4"
         private const val FILE_ID_CC = "E103"
         private const val FILE_ID_NDEF = "E104"
+
+        // Mutual Transmission Alliance SELECT response: header 0xA44A + TLV_INTENT_TYPE(9, len=1, val=1 share)
+        private val ALLIANCE_SELECT_RESP = byteArrayOf(
+            0xA4.toByte(), 0x4A, 0x09, 0x01, 0x01, 0x90.toByte(), 0x00
+        )
 
         // Standard NFC Forum Type 4 Tag v2.0 Capability Container (15 bytes)
         private val CC_FILE = byteArrayOf(
@@ -53,6 +61,7 @@ class OppoNdefHceService : HostApduService() {
         private const val SELECTED_NONE = 0
         private const val SELECTED_CC = 1
         private const val SELECTED_NDEF = 2
+        private const val SELECTED_ALLIANCE = 3
 
         // Same-brand NFC payload AES-GCM-128 key (24 bytes / 192-bit key matching OPPO/MTA)
         private val AES_KEY = "D78FE3197EA65E04635262D97A7BBE9DB59D1F660D0F42D3".let { hex ->
@@ -67,6 +76,37 @@ class OppoNdefHceService : HostApduService() {
 
         @Volatile
         var topActivityPackageName: String = BuildConfig.APPLICATION_ID
+
+        @Volatile
+        var fileCount: Int = 1
+
+        @Volatile
+        var networkName: String = ""
+
+        @Volatile
+        var networkPwd: String = ""
+
+        @Volatile
+        var networkFreq: Int = 0
+
+        @Volatile
+        var deviceName: String = "CatShare EX"
+
+        @Volatile
+        var p2pMac: String = ""
+
+        @Volatile
+        var httpServerPort: Int = 8959
+
+        const val PROTOCOL_NONE = 0
+        const val PROTOCOL_NDEF = 1
+        const val PROTOCOL_ALLIANCE = 2
+
+        @Volatile
+        var lastProtocol: Int = PROTOCOL_NONE
+
+        @Volatile
+        var lastServedSsid: String = ""
 
         @Volatile
         var selectCount: Int = 0
@@ -133,15 +173,107 @@ class OppoNdefHceService : HostApduService() {
 
         private fun buildNfcPublishData(): ByteArray {
             val cleanMac = btMac.trim().uppercase()
+            val nfcEvent = ByteArrayOutputStream().apply {
+                writeBytesField(this, 1, topActivityPackageName.toByteArray(Charsets.US_ASCII))
+                writeVarintField(this, 2, 1) // action = SHARE_FILE (1)
+                writeVarintField(this, 3, fileCount.coerceAtLeast(1).toLong())
+            }.toByteArray()
+
             val out = ByteArrayOutputStream()
-            writeVarintField(out, 1, 8) // deviceType = 8 (PAD path accepted by OPPO)
+            writeVarintField(out, 1, 8) // deviceType = 8 (PHONE/PAD path accepted by ColorOS)
             writeVarintField(out, 2, 32) // connectType = 32
             writeBytesField(out, 3, cleanMac.toByteArray(Charsets.US_ASCII))
             writeVarintField(out, 4, 1) // btEnabled = true
             writeVarintField(out, 5, 1) // wifiEnabled = true
-            writeVarintField(out, 9, 1) // version = 1
+            writeBytesField(out, 6, nfcEvent) // InternalNfcEvent(packageName, action=SHARE_FILE, fileCount)
+            writeVarintField(out, 7, 1) // d2dEnabled = true
+            writeVarintField(out, 9, 3) // version = 3 (ColorOS 17 NfcApduDataPacket)
+            if (networkName.isNotEmpty() && networkPwd.isNotEmpty()) {
+                writeBytesField(out, 11, networkName.toByteArray(Charsets.US_ASCII))
+                writeBytesField(out, 12, networkPwd.toByteArray(Charsets.US_ASCII))
+                if (networkFreq > 0) {
+                    writeVarintField(out, 13, networkFreq.toLong())
+                }
+            }
+            writeVarintField(out, 14, 3) // capabilityFlags = 3 (same as gallery3d SHARE_FILE)
             writeBytesField(out, 17, topActivityPackageName.toByteArray(Charsets.US_ASCII))
-            writeBytesField(out, 18, "16.35.0".toByteArray(Charsets.US_ASCII))
+            writeBytesField(out, 18, "17.101.20".toByteArray(Charsets.US_ASCII))
+            return out.toByteArray()
+        }
+
+        private fun writeTlv(out: ByteArrayOutputStream, tag: Int, value: ByteArray) {
+            out.write(tag and 0xFF)
+            out.write(value.size and 0xFF)
+            out.write(value)
+        }
+
+        private fun intToBeBytes(value: Int, size: Int): ByteArray =
+            ByteArray(size) { i -> ((value ushr (8 * (size - 1 - i))) and 0xFF).toByte() }
+
+        private fun macToBytes(mac: String): ByteArray {
+            val clean = mac.replace(":", "").replace("-", "").trim()
+            if (clean.length != 12) return ByteArray(0)
+            return runCatching {
+                ByteArray(6) { i -> clean.substring(i * 2, i * 2 + 2).toInt(16).toByte() }
+            }.getOrDefault(ByteArray(0))
+        }
+
+        private fun buildAllianceDeviceInfo(): ByteArray {
+            val out = ByteArrayOutputStream()
+            writeTlv(out, 1, byteArrayOf(0x01)) // protocolVersion = 1
+            writeTlv(out, 15, byteArrayOf(0x00, 0x00)) // errorCode = 0 (2B)
+            writeTlv(out, 2, byteArrayOf(0x01)) // businessId = 1 (share)
+            writeTlv(out, 3, byteArrayOf(0x0A)) // vendorId = 0x0A (OPLUS/standard)
+            val rawMac = macToBytes(btMac)
+            val devId16 = ByteArray(16)
+            rawMac.copyInto(devId16, 0, 0, minOf(rawMac.size, 16))
+            writeTlv(out, 4, devId16) // deviceId (16B)
+            writeTlv(out, 5, byteArrayOf(0x50, 0x01)) // deviceType = phone (2B, matching ColorOS)
+            val nameBytes = deviceName.toByteArray(Charsets.UTF_8)
+            val name16 = ByteArray(16)
+            nameBytes.copyInto(name16, 0, 0, minOf(nameBytes.size, 16))
+            writeTlv(out, 6, name16) // deviceName (16B UTF-8, null-padded)
+            writeTlv(out, 7, byteArrayOf(0x03)) // deviceStatus = BT(1) | WIFI(2)
+            writeTlv(out, 9, byteArrayOf(0x01)) // intentType = 1 (share)
+            writeTlv(out, 16, byteArrayOf(0x0B)) // connectionAbility = GO|GC|HOTSPOT
+            writeTlv(out, 17, byteArrayOf(0x07)) // connectionStatus = 2.4G|5G|6G
+            // Common 5GHz P2P channel list (opClass 115 ch 36,40,44,48 + opClass 124 ch 149,153,157,161,165)
+            writeTlv(out, 25, byteArrayOf(
+                0x73, 0x24, 0x73, 0x28, 0x73, 0x2C, 0x73, 0x30,
+                0x7C, 0x95.toByte(), 0x7C, 0x99.toByte(), 0x7C, 0x9D.toByte(),
+                0x7C, 0xA1.toByte(), 0x7D, 0xA5.toByte()
+            ))
+            return out.toByteArray()
+        }
+
+        private fun freqToOpClassChannel(freqMhz: Int): ByteArray = when {
+            freqMhz in 2412..2472 -> byteArrayOf(81, ((freqMhz - 2407) / 5).toByte())
+            freqMhz == 2484 -> byteArrayOf(81, 14)
+            freqMhz in 5180..5320 -> byteArrayOf(115, ((freqMhz - 5000) / 5).toByte())
+            freqMhz in 5500..5720 -> byteArrayOf(121, ((freqMhz - 5000) / 5).toByte())
+            freqMhz in 5745..5885 -> byteArrayOf(124, ((freqMhz - 5000) / 5).toByte())
+            else -> byteArrayOf(115, 36) // fallback ch 36 (5180 MHz)
+        }
+
+        private fun buildAllianceConnParams(): ByteArray {
+            val out = ByteArrayOutputStream()
+            writeTlv(out, 15, byteArrayOf(0x00, 0x00)) // errorCode = 0 (2B)
+            writeTlv(out, 18, byteArrayOf(0x01)) // connectionMethod = P2P (1)
+            writeTlv(out, 19, byteArrayOf(0x01)) // localRole = GO (1)
+            if (networkName.isNotEmpty()) {
+                writeTlv(out, 26, networkName.toByteArray(Charsets.UTF_8))
+            }
+            if (networkPwd.isNotEmpty()) {
+                writeTlv(out, 27, networkPwd.toByteArray(Charsets.UTF_8))
+            }
+            if (networkFreq > 0) {
+                writeTlv(out, 28, freqToOpClassChannel(networkFreq))
+            }
+            val macBytes = macToBytes(p2pMac)
+            if (macBytes.isNotEmpty()) {
+                writeTlv(out, 29, macBytes)
+            }
+            writeTlv(out, 30, intToBeBytes(httpServerPort, 2))
             return out.toByteArray()
         }
 
@@ -204,15 +336,42 @@ class OppoNdefHceService : HostApduService() {
                     } else {
                         ""
                     }
-                    if (aid == NDEF_AID_V2) {
-                        selectedFile = SELECTED_NONE
-                        val count = ++selectCount
-                        Log.i(TAG, "HCE SELECT NDEF AID matched (count=$count)")
-                        onSelectListener?.invoke(count)
-                        SW_OK
-                    } else {
-                        SW_FILE_NOT_FOUND
+                    when {
+                        aid == NDEF_AID_V2 -> {
+                            selectedFile = SELECTED_NONE
+                            lastProtocol = PROTOCOL_NDEF
+                            val count = ++selectCount
+                            Log.i(TAG, "HCE SELECT NDEF AID matched (count=$count)")
+                            onSelectListener?.invoke(count)
+                            SW_OK
+                        }
+                        aid.startsWith(ALLIANCE_AID_PREFIX) || aid == ALLIANCE_AID_V2 -> {
+                            selectedFile = SELECTED_ALLIANCE
+                            lastProtocol = PROTOCOL_ALLIANCE
+                            val count = ++selectCount
+                            Log.i(TAG, "HCE SELECT ALLIANCE AID ($aid) matched (count=$count)")
+                            onSelectListener?.invoke(count)
+                            ALLIANCE_SELECT_RESP
+                        }
+                        else -> SW_FILE_NOT_FOUND
                     }
+                }
+
+                hex.startsWith(ALLIANCE_EXCHANGE_PREFIX) -> {
+                    val p2 = if (hex.length >= 8) hex.substring(6, 8) else ""
+                    val resp = when (p2) {
+                        "01", "00" -> buildAllianceDeviceInfo()
+                        "02" -> buildAllianceConnParams()
+                        else -> buildAllianceDeviceInfo()
+                    }
+                    Log.i(TAG, "HCE ALLIANCE EXCHANGE (p2=$p2) rx=${commandApdu.size}B -> tx=${resp.size}B ssid=$networkName")
+                    if (p2 == "02" && networkName.isNotEmpty()) {
+                        lastProtocol = PROTOCOL_ALLIANCE
+                        lastServedSsid = networkName
+                        val count = ++ndefReadCount
+                        onNdefReadCompleteListener?.invoke(count)
+                    }
+                    resp + SW_OK
                 }
 
                 hex.startsWith(SELECT_FILE_PREFIX) -> {
