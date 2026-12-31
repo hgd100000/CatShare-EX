@@ -84,7 +84,7 @@
     <string name="transfer_receiving_from">正在接收 · %1$s</string>
     <string name="confirm_receive_title">收到传输请求</string>
     <string name="dismiss_card">移除</string>
-    <string name="clear_history">清空</string>
+    <string name="clear_history">清空历史</string>
     <string name="file_not_found">文件不存在</string>
     <string name="discoverable_keep_alive_desc">常驻后台运行中，等待接收文件</string>
     <string name="root_check_action">检测 Root 与 MAC</string>

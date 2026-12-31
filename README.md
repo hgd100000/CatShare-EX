@@ -1,80 +1,54 @@
-# CatShare
-类原生 & 海外设备，现已加入互传联盟。
+# CatShare EX
 
-Android 目前已不再支持非系统应用获取手机的 MAC 地址等无法重置的序列号，但由于各品牌的互传功能通常为系统应用，互传联盟协议将设备的 MAC 地址作为其认证信息的一部分。本应用提供以下方案获取 WiFi Direct P2P 接口 (p2p0) 的 MAC 地址：
+基于 [kmod-midori/CatShare](https://github.com/kmod-midori/CatShare) 的增强分支，在保留互传联盟（MTA）基础文件互传能力的同时，加入 **NFC 碰一碰互传**、全新 **Material 3** 界面及多项体验优化。
 
-### MAC 地址获取方案（按优先级）
-1. **手动配置** - 在设置中手动输入设备的 MAC 地址，可使用命令获取：`adb shell ip addr show p2p0`
-**（设备待机和发起传输时 MAC 地址可能不同，需注意抓取发起传输时的 MAC 地址）**
-2. **系统权限** - 设备已授予 `android.permission.LOCAL_MAC_ADDRESS` 权限，例如 App 已由系统签名的情况。
-3. **Shizuku / Root** - 通过提升权限的方式自动获取
+- **包名**：`dev.neet.catshare.ex`（与原版互不冲突，可共存）
+- **当前版本**：`1.6.2`（`versionCode 9`）
+- **支持系统**：Android 10（API 29）及以上
 
-### ⚠️ 已知事项
-- 部分 Samsung 设备的 WiFi Direct MAC 地址可能会周期性变动，该情况下手动配置无效
+## 相比原版的主要变化
 
-本 App 的 GitHub Release 和 F-Droid 版本签名一致， F-Droid 版本可能相对滞后，可以任意选择。
-
-[<img src="https://f-droid.org/badge/get-it-on-zh-cn.png"
-    alt="Get it on F-Droid"
-    height="80">](https://f-droid.org/packages/moe.reimu.catshare)
-[<img src="https://www.openapk.net/images/openapk-badge.png"
-    alt="Get it on OpenAPK"
-    height="80">](https://www.openapk.net/catshare/moe.reimu.catshare/)
-[<img src="https://www.androidfreeware.net/images/androidfreeware-badge.png"
-    alt="Get it on Android Freeware"
-    height="80">](https://www.androidfreeware.net/download-catshare-apk.html)
+- **NFC 碰一碰互传**：支持互传联盟（`A00000097801` / `D15600015101`）碰一碰发送，以及 OPPO / 一加 `0x9999` 碰一碰接收；NFC 开启时首页顶部显示提示条，NFC 碰一碰始终自动接收。
+- **全新 Material 3 界面**：
+  - 首页改为底部固定发送按钮 + 实时进度卡片 + 接收历史卡片（支持 APK 图标与图片缩略图、文件删除置灰提示、单条移除与「清空历史」）。
+  - 所有设置统一收敛至设置页并按权重分组排序，新增广播品牌 ID 自定义、MAC 获取模式、电池优化白名单入口。
+  - 分享面板改为居中预览卡片 + 底部自适应跟手设备列表（任意位置上划展开）。
+- **前后台无缝交接与确认弹窗**：前台使用应用内 MD3 进度卡片与底部确认弹窗，切到后台自动转为系统通知 / 实时通知。
+- **后台与休眠优化**：无常驻 WakeLock，息屏自动暂停低功耗发现扫描，分享面板切后台或息屏自动释放预热 Wi-Fi Direct 群组。
+- **快捷入口与通知改进**：支持系统一级分享菜单 Direct Share（更新后保留快捷方式）、控制中心磁贴长按直达首页、接收完成通知支持「打开 / 关闭」按钮与超时清除。
 
 ## 功能
-- [x] 蓝牙发现
-- [x] 文件接收
-- [x] 文件发送（需要正确配置 MAC 地址，可通过手动输入、系统权限或 Shizuku 获取）
-- [x] 文本传输（两侧均为 CatShare 时复制至剪贴板，接收方为其他设备时以文本文件形式发送） 
 
-## 支持设备（已测试）
-| 品牌        | 向该设备发送 | 从该设备接收            |
-| ----------- | ------------ | ----------------------- |
-| 小米        | Y            | Y                       |
-| OPPO/一加等 | Y            | Y，但发送端提示接收失败 |
-| vivo        | Y            | Y                       |
+- [x] 蓝牙发现与后台广播（支持自定义品牌 ID）
+- [x] 文件接收与发送（支持手动 MAC、系统权限、Shizuku、Root 四种方式获取 `p2p0` MAC）
+- [x] NFC 碰一碰互传（发送 / 前台接收；AOSP 或无官方互传冲突机型保留后台 `NDEF_DISCOVERED` 唤起）
+- [x] 文本传输（两侧均为 CatShare 时直接复制至剪贴板；发送至官方设备时自动降级为 `.txt` 文件）
 
-## 汇报问题
+## MAC 地址获取方式（按优先级）
 
-你可以在该项目的 issue 区汇报你在使用 CatShare 期间遇到的问题，尽量的，请附上 CatShare 的 adb logcat 日志。
+1. **手动配置** - 在设置中输入 `p2p0` 的 MAC 地址（可通过 `adb shell ip addr show p2p0` 查看）。
+2. **系统权限** - 已授予 `android.permission.LOCAL_MAC_ADDRESS` 的系统签名环境。
+3. **Shizuku / Root** - 在设置中切换对应模式并授权自动读取。
 
-通过该命令获取 CatShare 的日志。
+## 已知说明
+
+- 部分厂商官方互传（如 ColorOS / 一加）会先通过 BLE 广播判断文本接收能力位，目前暂不支持从官方互传直接发送明文文本到本应用。
+- 部分 Samsung 设备的 Wi-Fi Direct MAC 可能周期性变动，手动配置可能失效。
+- 在 ColorOS 等自带官方互传/公交卡读卡的机型上，NFC 接收需保持 CatShare EX 在前台（或长按控制中心磁贴快速进入首页）。
+
+## 问题反馈
+
+提交 Issue 时请尽量附上操作步骤与 `adb logcat` 日志：
+
+```shell
+adb logcat --pid $(adb shell pidof -s dev.neet.catshare.ex)
+```
+
 <details>
-<summary>release(正式版)</summary>
+<summary>Debug 包日志命令</summary>
 
-shell(linux)
 ```shell
-adb logcat --pid $(adb shell pidof -s moe.reimu.catshare)
-```
-cmd(windows)
-```shell
-for /f "tokens=1" %i in ('adb shell pidof -s moe.reimu.catshare') do adb logcat --pid %i
-```
-</details>
-<details>
-<summary>debug(测试版)</summary>
-
-shell(linux)
-```shell
-adb logcat --pid $(adb shell pidof -s moe.reimu.catshare.debug)
-```
-cmd(windows)
-```shell
-for /f "tokens=1" %i in ('adb shell pidof -s moe.reimu.catshare.debug') do adb logcat --pid %i
-```
-</details>
-建议尽可能完整的截取日志，并注释从什么时候发送或接收内容，尽量使用折叠块语法来包裹日志内容。
-
-````markdown
-<details>
-<summary>Details</summary>
-
-```
-在此处填入日志内容，注意其应被包裹在反括号代码块内
+adb logcat --pid $(adb shell pidof -s dev.neet.catshare.ex.debug)
 ```
 
 </details>
-````

@@ -22,7 +22,6 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContract
 import androidx.activity.result.launch
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -73,13 +72,10 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
-import androidx.compose.material3.SwipeToDismissBox
-import androidx.compose.material3.SwipeToDismissBoxValue
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.rememberModalBottomSheetState
-import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -461,7 +457,7 @@ fun MainActivityContent(
                     items = receivedCards,
                     key = { it.id }
                 ) { card ->
-                    SwipeableReceivedCard(
+                    ReceivedItemCardContent(
                         card = card,
                         resumeTick = resumeTick,
                         onDismiss = { TransferUiState.removeReceivedCard(card.id) },
@@ -595,9 +591,8 @@ private fun ActiveTransferCard(transfer: ActiveTransfer) {
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun SwipeableReceivedCard(
+private fun ReceivedItemCardContent(
     card: ReceivedItemCard,
     resumeTick: Int,
     onDismiss: () -> Unit,
@@ -605,71 +600,6 @@ private fun SwipeableReceivedCard(
     onDeleteFiles: (List<ReceivedFile>) -> Unit,
     onCopyText: (String) -> Unit,
     modifier: Modifier = Modifier
-) {
-    val dismissState = rememberSwipeToDismissBoxState(
-        confirmValueChange = { value ->
-            if (value == SwipeToDismissBoxValue.StartToEnd || value == SwipeToDismissBoxValue.EndToStart) {
-                onDismiss()
-                true
-            } else {
-                false
-            }
-        }
-    )
-
-    SwipeToDismissBox(
-        state = dismissState,
-        modifier = modifier,
-        backgroundContent = {
-            val isDismissing = dismissState.targetValue != SwipeToDismissBoxValue.Settled
-            val bgColor by animateColorAsState(
-                targetValue = if (isDismissing) {
-                    MaterialTheme.colorScheme.surfaceContainerHighest
-                } else {
-                    Color.Transparent
-                },
-                label = "swipeBg"
-            )
-            val align = when (dismissState.dismissDirection) {
-                SwipeToDismissBoxValue.StartToEnd -> Alignment.CenterStart
-                else -> Alignment.CenterEnd
-            }
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .clip(RoundedCornerShape(24.dp))
-                    .background(bgColor)
-                    .padding(horizontal = 24.dp),
-                contentAlignment = align
-            ) {
-                if (isDismissing) {
-                    Icon(
-                        imageVector = Icons.Rounded.Close,
-                        contentDescription = stringResource(R.string.dismiss_card),
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-            }
-        },
-        content = {
-            ReceivedItemCardContent(
-                card = card,
-                resumeTick = resumeTick,
-                onOpenFiles = onOpenFiles,
-                onDeleteFiles = onDeleteFiles,
-                onCopyText = onCopyText
-            )
-        }
-    )
-}
-
-@Composable
-private fun ReceivedItemCardContent(
-    card: ReceivedItemCard,
-    resumeTick: Int,
-    onOpenFiles: (List<ReceivedFile>) -> Unit,
-    onDeleteFiles: (List<ReceivedFile>) -> Unit,
-    onCopyText: (String) -> Unit
 ) {
     val context = LocalContext.current
     val isText = !card.textContent.isNullOrEmpty()
@@ -694,7 +624,7 @@ private fun ReceivedItemCardContent(
         colors = androidx.compose.material3.CardDefaults.elevatedCardColors(
             containerColor = cardContainerColor
         ),
-        modifier = Modifier.fillMaxWidth()
+        modifier = modifier.fillMaxWidth()
     ) {
         Column(modifier = Modifier.padding(16.dp)) {
             Row(
@@ -814,6 +744,17 @@ private fun ReceivedItemCardContent(
                         },
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
+                    )
+                }
+                IconButton(
+                    onClick = onDismiss,
+                    modifier = Modifier.size(36.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Close,
+                        contentDescription = stringResource(R.string.dismiss_card),
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(20.dp)
                     )
                 }
             }
