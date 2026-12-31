@@ -13,6 +13,7 @@ import android.content.Intent
 import android.content.ServiceConnection
 import android.net.Uri
 import android.net.wifi.WifiManager
+import android.nfc.NfcAdapter
 import android.os.Bundle
 import android.os.IBinder
 import android.os.ParcelUuid
@@ -64,6 +65,8 @@ import androidx.lifecycle.compose.LifecycleStartEffect
 import moe.reimu.catshare.models.DiscoveredDevice
 import moe.reimu.catshare.models.FileInfo
 import moe.reimu.catshare.models.TaskInfo
+import moe.reimu.catshare.nfc.NfcForegroundDispatch
+import moe.reimu.catshare.services.NfcSendService
 import moe.reimu.catshare.services.P2pSenderService
 import moe.reimu.catshare.ui.DefaultCard
 import moe.reimu.catshare.ui.theme.CatShareTheme
@@ -79,9 +82,14 @@ import kotlin.random.Random
 
 class ShareActivity : ComponentActivity() {
     private lateinit var bluetoothManager: BluetoothManager
+    private lateinit var nfcDispatch: NfcForegroundDispatch
+    private var sharedFiles: List<FileInfo> = emptyList()
+    private var nfcAutoTriggered = false
+    private var hceTapListener: ((Int) -> Unit)? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        nfcDispatch = NfcForegroundDispatch(this)
 
         bluetoothManager = getSystemService(BluetoothManager::class.java)
         val adapter = bluetoothManager.adapter
@@ -132,6 +140,7 @@ class ShareActivity : ComponentActivity() {
             return
         }
 
+        sharedFiles = fileInfos
         Log.i(TAG, "Shared ${fileInfos.size} files")
 
         // Support one-tap sending from system Direct Share shortcut
@@ -158,7 +167,10 @@ class ShareActivity : ComponentActivity() {
             }
         }
 
-        ShizukuUtils.bindService()
+        val settings = AppSettings(this)
+        if (settings.isShizukuMode) {
+            ShizukuUtils.bindService()
+        }
 
         enableEdgeToEdge()
         setContent {
@@ -166,9 +178,54 @@ class ShareActivity : ComponentActivity() {
                 ShareActivityContent(
                     files = fileInfos,
                     pendingShortcutSenderId = pendingShortcutSenderId,
+                    nfcSupported = nfcDispatch.isSupported && settings.nfcEnabled,
+                    onStartNfcManual = {
+                        nfcAutoTriggered = true
+                        hceTapListener?.let { listener ->
+                            if (moe.reimu.catshare.nfc.transport.OppoNdefHceService.onNdefReadCompleteListener === listener) {
+                                moe.reimu.catshare.nfc.transport.OppoNdefHceService.onNdefReadCompleteListener = null
+                            }
+                        }
+                        NfcSendService.start(this, fileInfos, alreadyTapped = false)
+                        finish()
+                    },
                     onDismiss = { finish() }
                 )
             }
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        if (::nfcDispatch.isInitialized && nfcDispatch.isSupported && AppSettings(this).nfcEnabled) {
+            moe.reimu.catshare.nfc.transport.OppoNdefHceService.prepareIdentityAsync(this)
+            nfcDispatch.enable(preferHce = true)
+            val baseCount = moe.reimu.catshare.nfc.transport.OppoNdefHceService.ndefReadCount
+            val listener: (Int) -> Unit = { count ->
+                if (!nfcAutoTriggered && count > baseCount && sharedFiles.isNotEmpty()) {
+                    nfcAutoTriggered = true
+                    Log.i(TAG, "ShareActivity detected direct NFC tap (count=$count), starting NfcSendService")
+                    runOnUiThread {
+                        NfcSendService.start(this, sharedFiles, alreadyTapped = true)
+                        finish()
+                    }
+                }
+            }
+            hceTapListener = listener
+            moe.reimu.catshare.nfc.transport.OppoNdefHceService.onNdefReadCompleteListener = listener
+        }
+    }
+
+    override fun onPause() {
+        super.onPause()
+        hceTapListener?.let { listener ->
+            if (moe.reimu.catshare.nfc.transport.OppoNdefHceService.onNdefReadCompleteListener === listener) {
+                moe.reimu.catshare.nfc.transport.OppoNdefHceService.onNdefReadCompleteListener = null
+            }
+        }
+        hceTapListener = null
+        if (::nfcDispatch.isInitialized) {
+            nfcDispatch.disable()
         }
     }
 
@@ -205,6 +262,8 @@ class ShareActivity : ComponentActivity() {
 fun ShareActivityContent(
     files: List<FileInfo>,
     pendingShortcutSenderId: String? = null,
+    nfcSupported: Boolean = false,
+    onStartNfcManual: () -> Unit = {},
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
@@ -289,6 +348,30 @@ fun ShareActivityContent(
                 }
             }
 
+            if (nfcSupported) {
+                DefaultCard(
+                    onClick = onStartNfcManual,
+                    modifier = Modifier.padding(bottom = 8.dp)
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = stringResource(R.string.nfc_tap_to_send),
+                            style = MaterialTheme.typography.titleSmall,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Text(
+                            text = stringResource(R.string.nfc_tap_to_send_desc),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            }
             if (discoveredDevices.isEmpty()) {
                 Row(
                     modifier = Modifier

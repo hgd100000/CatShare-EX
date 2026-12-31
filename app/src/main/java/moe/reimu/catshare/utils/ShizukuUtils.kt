@@ -102,6 +102,34 @@ object ShizukuUtils {
         }
     }
 
+    fun isAvailableAndGranted(): Boolean {
+        return try {
+            Shizuku.pingBinder() && Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED
+        } catch (_: Throwable) {
+            false
+        }
+    }
+
+    fun execCommand(command: String): String? {
+        return try {
+            if (!isAvailableAndGranted()) return null
+            synchronized(binderLock) {
+                val svc = macService
+                if (svc != null) return svc.execCommand(command)
+                unsafeBindService()
+            }
+            synchronized(serviceNotify) {
+                serviceNotify.wait(10_000L)
+            }
+            synchronized(binderLock) {
+                macService?.execCommand(command)
+            }
+        } catch (e: Throwable) {
+            Log.e(TAG, "Failed to exec command via Shizuku", e)
+            null
+        }
+    }
+
     fun getMacAddress(context: Context, name: String, l: (String?) -> Unit) {
         if (name == "p2p0") {
             val manualMac = AppSettings(context).manualMacAddress

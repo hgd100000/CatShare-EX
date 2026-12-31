@@ -99,4 +99,16 @@
     <string name="mac_mode_default">默认（手动 / 系统权限）</string>
     <string name="mac_mode_shizuku">Shizuku 模式</string>
     <string name="mac_mode_root">Root 模式（Magisk / KernelSU / APatch）</string>
+    <string name="nfc_share_name">NFC 碰一碰互传</string>
+    <string name="nfc_share_desc">前台或分享弹窗时兼容 OPPO / 一加 碰一碰互传（无官方互传机型支持后台唤起）</string>
+    <string name="nfc_hce_service_desc">CatShare EX NFC 碰一碰互传</string>
+    <string name="nfc_hce_aid_group_desc">NFC NDEF AID</string>
+    <string name="nfc_tap_to_send">NFC 碰一碰发送</string>
+    <string name="nfc_tap_to_send_desc">手机背部轻碰发送</string>
+    <string name="nfc_send_title">NFC 碰一碰发送</string>
+    <string name="nfc_receive_title">NFC 碰一碰接收</string>
+    <string name="nfc_waiting_tap">请将两台手机背部轻碰以发送</string>
+    <string name="nfc_connecting_peer">正在通过 NFC 握手连接…</string>
+    <string name="nfc_tap_timeout">等待 NFC 触碰超时</string>
+    <string name="nfc_chip_label">碰一碰</string>
 </resources>

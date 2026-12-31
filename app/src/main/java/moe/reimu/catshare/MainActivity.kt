@@ -7,6 +7,7 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.net.Uri
+import android.nfc.NfcAdapter
 import android.os.Build
 import android.os.Bundle
 import android.util.Log
@@ -63,7 +64,9 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.res.vectorResource
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import moe.reimu.catshare.nfc.NfcForegroundDispatch
 import moe.reimu.catshare.services.GattServerService
+import moe.reimu.catshare.services.NfcReceiveService
 import moe.reimu.catshare.ui.DefaultCard
 import moe.reimu.catshare.ui.theme.CatShareTheme
 import moe.reimu.catshare.utils.BleDiscoveryManager
@@ -76,28 +79,63 @@ import java.util.ArrayList
 
 class MainActivity : ComponentActivity() {
     private var pendingDirectSendSenderId by mutableStateOf<String?>(null)
+    private lateinit var nfcDispatch: NfcForegroundDispatch
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
+        nfcDispatch = NfcForegroundDispatch(this)
         checkAndRequestPermissions()
         handleDirectSendIntent(intent)
+        handleNfcIntent(intent)
 
         enableEdgeToEdge()
         setContent {
             CatShareTheme {
                 MainActivityContent(
                     directSendSenderId = pendingDirectSendSenderId,
-                    onDirectSendConsumed = { pendingDirectSendSenderId = null }
+                    onDirectSendConsumed = { pendingDirectSendSenderId = null },
+                    onNfcToggleChanged = { enabled ->
+                        if (enabled) nfcDispatch.enable(preferHce = true) else nfcDispatch.disable()
+                    }
                 )
             }
         }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        if (nfcDispatch.isSupported && AppSettings(this).nfcEnabled) {
+            moe.reimu.catshare.nfc.transport.OppoNdefHceService.prepareIdentityAsync(this)
+            nfcDispatch.enable(preferHce = true)
+        }
+    }
+
+    override fun onPause() {
+        super.onPause()
+        nfcDispatch.disable()
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
         handleDirectSendIntent(intent)
+        handleNfcIntent(intent)
+    }
+
+    private fun handleNfcIntent(intent: Intent?) {
+        if (intent == null) return
+        val action = intent.action ?: return
+        if (action == NfcAdapter.ACTION_NDEF_DISCOVERED ||
+            action == NfcAdapter.ACTION_TECH_DISCOVERED ||
+            action == NfcAdapter.ACTION_TAG_DISCOVERED
+        ) {
+            Log.i(TAG, "NFC intent received: action=$action data=${intent.dataString}")
+        }
+        if (!nfcDispatch.isSupported || !AppSettings(this).nfcEnabled) return
+        val invitation = nfcDispatch.invitationFrom(intent) ?: return
+        Log.i(TAG, "Received NFC invitation from ${invitation.deviceName ?: invitation.deviceId}")
+        NfcReceiveService.start(this, invitation.randomCode, invitation.deviceName)
     }
 
     private fun handleDirectSendIntent(intent: Intent?) {
@@ -177,7 +215,8 @@ class MainActivity : ComponentActivity() {
 @Composable
 fun MainActivityContent(
     directSendSenderId: String? = null,
-    onDirectSendConsumed: () -> Unit = {}
+    onDirectSendConsumed: () -> Unit = {},
+    onNfcToggleChanged: (Boolean) -> Unit = {}
 ) {
     val intentOverride by ServiceState.discoverableEnabled.collectAsState()
     val listState = rememberLazyListState()
@@ -205,6 +244,8 @@ fun MainActivityContent(
     }
 
     var directShareEnabled by remember { mutableStateOf(settings.directShareEnabled) }
+    var nfcEnabled by remember { mutableStateOf(settings.nfcEnabled) }
+    val nfcSupported = remember(context) { NfcAdapter.getDefaultAdapter(context) != null }
     var autoAccept by remember { mutableStateOf(settings.autoAccept) }
     var brandPreset by remember { mutableStateOf(settings.broadcastBrandPreset) }
     var customBrandInput by remember {
@@ -372,6 +413,32 @@ fun MainActivityContent(
                                 BleDiscoveryManager.setBackgroundScanning(context, false, clearOnDisable = true)
                             }
                         })
+                    }
+                }
+            }
+            if (nfcSupported) {
+                item {
+                    DefaultCard {
+                        Row(
+                            modifier = Modifier.padding(16.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                                Text(
+                                    text = stringResource(R.string.nfc_share_name),
+                                    style = MaterialTheme.typography.titleMedium,
+                                )
+                                Text(
+                                    text = stringResource(R.string.nfc_share_desc),
+                                    style = MaterialTheme.typography.bodySmall,
+                                )
+                            }
+                            Switch(checked = nfcEnabled, onCheckedChange = {
+                                nfcEnabled = it
+                                settings.nfcEnabled = it
+                                onNfcToggleChanged(it)
+                            })
+                        }
                     }
                 }
             }
