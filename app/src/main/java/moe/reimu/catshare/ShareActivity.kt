@@ -101,6 +101,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import moe.reimu.catshare.models.DiscoveredDevice
 import moe.reimu.catshare.models.FileInfo
@@ -316,6 +317,10 @@ class ShareActivity : ComponentActivity() {
                 val freq = group?.frequency?.takeIf { it > 0 } ?: 5220
                 val macRes = MacAddressProvider.getP2pDeviceAddress(this@ShareActivity, mgr, ch)
                 val p2pMac = macRes.address ?: ""
+                if (!kotlinx.coroutines.currentCoroutineContext().isActive) {
+                    runCatching { mgr.removeGroup(ch, null) }
+                    return@runCatching
+                }
                 prewarmedSsid = ssid
                 prewarmedPsk = psk
                 prewarmedFreq = freq
@@ -336,8 +341,10 @@ class ShareActivity : ComponentActivity() {
 
     @SuppressLint("MissingPermission")
     private fun cleanupPrewarmedGroup() {
-        if (!prewarmedGroupActive || handoffToNfcService) return
+        if (handoffToNfcService) return
+        val hadGroup = prewarmedGroupActive
         prewarmedGroupActive = false
+        nfcReadyState.value = false
         prewarmedSsid = null
         prewarmedPsk = null
         prewarmedFreq = 0
@@ -347,10 +354,12 @@ class ShareActivity : ComponentActivity() {
         OppoNdefHceService.networkFreq = 0
         OppoNdefHceService.p2pMac = ""
         OppoNdefHceService.invalidate()
-        val mgr = p2pManager
-        val ch = p2pChannel
-        if (mgr != null && ch != null) {
-            runCatching { mgr.removeGroup(ch, null) }
+        if (hadGroup) {
+            val mgr = p2pManager
+            val ch = p2pChannel
+            if (mgr != null && ch != null) {
+                runCatching { mgr.removeGroup(ch, null) }
+            }
         }
     }
 
@@ -366,8 +375,12 @@ class ShareActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         if (::nfcDispatch.isInitialized && nfcDispatch.isSupported && AppSettings(this).nfcEnabled) {
+            val settings = AppSettings(this)
             OppoNdefHceService.prepareIdentityAsync(this)
             nfcDispatch.enable(preferHce = true)
+            if (!prewarmedGroupActive && !handoffToNfcService && sharedFiles.isNotEmpty()) {
+                startP2pPrewarm(settings, sharedFiles)
+            }
             val baseCount = OppoNdefHceService.ndefReadCount
             val listener: (Int) -> Unit = { count ->
                 if (!nfcAutoTriggered && count > baseCount && sharedFiles.isNotEmpty()) {
@@ -388,6 +401,13 @@ class ShareActivity : ComponentActivity() {
         clearHceListener()
         if (::nfcDispatch.isInitialized) {
             nfcDispatch.disable()
+        }
+    }
+
+    override fun onStop() {
+        super.onStop()
+        if (!isChangingConfigurations && !handoffToNfcService) {
+            cleanupPrewarmedGroup()
         }
     }
 

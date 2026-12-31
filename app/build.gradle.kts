@@ -16,8 +16,8 @@ android {
         applicationId = "dev.neet.catshare.ex"
         minSdk = 29
         targetSdk = 36
-        versionCode = 8
-        versionName = "1.6.1"
+        versionCode = 9
+        versionName = "1.6.2"
     }
 
     signingConfigs {
@@ -25,7 +25,7 @@ android {
             file("../signing.properties").let { propFile ->
                 if (propFile.canRead()) {
                     val properties = Properties()
-                    properties.load(propFile.inputStream())
+                    propFile.inputStream().use { properties.load(it) }
 
                     storeFile = file(properties.getProperty("KEYSTORE_FILE"))
                     storePassword = properties.getProperty("KEYSTORE_PASSWORD")
