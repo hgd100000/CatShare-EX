@@ -125,8 +125,8 @@ object ShizukuUtils {
                 if (svc != null) return svc.execCommand(command)
                 unsafeBindService()
             }
-            synchronized(serviceNotify) {
-                serviceNotify.wait(10_000L)
+            serviceLock.withLock {
+                serviceConnected.await(10L, TimeUnit.SECONDS)
             }
             synchronized(binderLock) {
                 macService?.execCommand(command)
