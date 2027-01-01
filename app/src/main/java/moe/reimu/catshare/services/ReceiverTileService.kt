@@ -2,13 +2,17 @@ package moe.reimu.catshare.services
 
 import android.annotation.SuppressLint
 import android.app.PendingIntent
+import android.bluetooth.BluetoothAdapter
 import android.bluetooth.BluetoothManager
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.graphics.drawable.Icon
+import android.net.wifi.WifiManager
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.service.quicksettings.Tile
 import android.service.quicksettings.TileService
 import android.util.Log
@@ -23,21 +27,46 @@ import java.lang.ref.WeakReference
 import kotlin.random.Random
 
 class ReceiverTileService : TileService() {
+    companion object {
+        private const val RADIO_HINT_DURATION_MS = 2_500L
+    }
+
     private class MyReceiver(tileService: ReceiverTileService) : BroadcastReceiver() {
         private val serviceRef = WeakReference(tileService)
 
         override fun onReceive(context: Context, intent: Intent) {
-            if (intent.action == ServiceState.ACTION_UPDATE_RECEIVER_STATE) {
-                serviceRef.get()?.setState(
-                    intent.getBooleanExtra("isRunning", false)
-                )
+            val svc = serviceRef.get() ?: return
+            when (intent.action) {
+                ServiceState.ACTION_UPDATE_RECEIVER_STATE -> {
+                    val running = intent.getBooleanExtra("isRunning", false)
+                    svc.setState(running && svc.isRadioReady())
+                }
+
+                BluetoothAdapter.ACTION_STATE_CHANGED,
+                WifiManager.WIFI_STATE_CHANGED_ACTION -> {
+                    svc.refreshTileState()
+                }
             }
         }
     }
 
     private var receiver: MyReceiver? = null
+    private var radioReceiver: MyReceiver? = null
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private val resetHintRunnable = Runnable {
+        setState(false, subtitleOverride = null)
+    }
+
+    private fun isBtEnabled(): Boolean =
+        getSystemService(BluetoothManager::class.java)?.adapter?.isEnabled == true
+
+    private fun isWifiEnabled(): Boolean =
+        getSystemService(WifiManager::class.java)?.isWifiEnabled == true
+
+    private fun isRadioReady(): Boolean = isBtEnabled() && isWifiEnabled()
 
     override fun onClick() {
+        mainHandler.removeCallbacks(resetHintRunnable)
         val tile = qsTile ?: return
         val currentlyActive = tile.state == Tile.STATE_ACTIVE
 
@@ -47,8 +76,20 @@ class ReceiverTileService : TileService() {
             return
         }
 
-        val btEnabled = getSystemService(BluetoothManager::class.java)?.adapter?.isEnabled == true
-        if (checkBluetoothPermissions() && btEnabled) {
+        val btOn = isBtEnabled()
+        val wifiOn = isWifiEnabled()
+        if (!btOn || !wifiOn) {
+            val hintRes = when {
+                !btOn && !wifiOn -> R.string.tile_bt_wifi_off
+                !btOn -> R.string.tile_bt_off
+                else -> R.string.tile_wifi_off
+            }
+            setState(false, subtitleOverride = getString(hintRes))
+            mainHandler.postDelayed(resetHintRunnable, RADIO_HINT_DURATION_MS)
+            return
+        }
+
+        if (checkBluetoothPermissions()) {
             val started = runCatching {
                 GattServerService.start(this)
             }.onFailure {
@@ -60,8 +101,8 @@ class ReceiverTileService : TileService() {
             }
         }
 
-        // Fall back to trampoline activity when Bluetooth is off, permissions are missing,
-        // or the system blocks starting the foreground service directly from the tile.
+        // Fall back to trampoline activity when permissions are missing or the system
+        // blocks starting the foreground service directly from the tile.
         launchFallbackActivity(stop = false)
     }
 
@@ -86,12 +127,22 @@ class ReceiverTileService : TileService() {
         }
     }
 
-    private fun setState(enabled: Boolean) {
+    private fun refreshTileState() {
+        val discoverable = AppSettings(this).discoverableEnabled
+        val active = isRadioReady() && (discoverable || ServiceState.isReceiverRunning.value)
+        if (active) {
+            mainHandler.removeCallbacks(resetHintRunnable)
+        }
+        setState(active)
+    }
+
+    private fun setState(enabled: Boolean, subtitleOverride: String? = null) {
         qsTile?.apply {
             state = if (enabled) Tile.STATE_ACTIVE else Tile.STATE_INACTIVE
             label = getString(R.string.tile_label)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                subtitle = getString(if (enabled) R.string.tile_state_on else R.string.tile_state_off)
+                subtitle = subtitleOverride
+                    ?: getString(if (enabled) R.string.tile_state_on else R.string.tile_state_off)
             }
             icon = Icon.createWithResource(this@ReceiverTileService, R.drawable.ic_catshare_mono)
             updateTile()
@@ -101,8 +152,7 @@ class ReceiverTileService : TileService() {
     override fun onStartListening() {
         super.onStartListening()
         Log.d(TAG, "onStartListening")
-        val discoverable = AppSettings(this).discoverableEnabled
-        setState(discoverable || ServiceState.isReceiverRunning.value)
+        refreshTileState()
 
         val r = MyReceiver(this)
         registerInternalBroadcastReceiver(
@@ -112,22 +162,34 @@ class ReceiverTileService : TileService() {
         )
         receiver = r
 
+        val rr = MyReceiver(this)
+        registerReceiver(
+            rr, IntentFilter().apply {
+                addAction(BluetoothAdapter.ACTION_STATE_CHANGED)
+                addAction(WifiManager.WIFI_STATE_CHANGED_ACTION)
+            }
+        )
+        radioReceiver = rr
+
         sendBroadcast(ServiceState.getQueryIntent())
 
-        if (discoverable && !ServiceState.isReceiverRunning.value && checkBluetoothPermissions()) {
-            val btEnabled = getSystemService(BluetoothManager::class.java)?.adapter?.isEnabled == true
-            if (btEnabled) {
-                BootStartJobService.schedule(this, attempt = 0, delayMs = 0L)
-            }
+        val discoverable = AppSettings(this).discoverableEnabled
+        if (discoverable && !ServiceState.isReceiverRunning.value && checkBluetoothPermissions() && isRadioReady()) {
+            BootStartJobService.schedule(this, attempt = 0, delayMs = 0L)
         }
     }
 
     override fun onStopListening() {
         super.onStopListening()
         Log.d(TAG, "onStopListening")
+        mainHandler.removeCallbacks(resetHintRunnable)
         receiver?.let {
-            unregisterReceiver(it)
+            runCatching { unregisterReceiver(it) }
         }
         receiver = null
+        radioReceiver?.let {
+            runCatching { unregisterReceiver(it) }
+        }
+        radioReceiver = null
     }
 }

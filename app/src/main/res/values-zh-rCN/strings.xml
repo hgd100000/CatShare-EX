@@ -27,6 +27,9 @@
     <string name="noti_receiver_title">CatShare EX 接收服务</string>
     <string name="tile_state_on">可被发现</string>
     <string name="tile_state_off">已关闭</string>
+    <string name="tile_bt_off">蓝牙未开启</string>
+    <string name="tile_wifi_off">Wi-Fi未开</string>
+    <string name="tile_bt_wifi_off">蓝牙/Wi-Fi关</string>
     <string name="bluetooth_disabled">蓝牙已关闭或不可用</string>
     <string name="receiving">正在接收</string>
     <string name="recv_ok">接收完成</string>

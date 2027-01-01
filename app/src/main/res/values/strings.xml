@@ -31,6 +31,9 @@
     <string name="noti_receiver_title">CatShare EX Receiver Service</string>
     <string name="tile_state_on">Discoverable</string>
     <string name="tile_state_off">Off</string>
+    <string name="tile_bt_off">BT off</string>
+    <string name="tile_wifi_off">Wi-Fi off</string>
+    <string name="tile_bt_wifi_off">BT/Wi-Fi off</string>
     <string name="bluetooth_disabled">Bluetooth is disabled or unavailable</string>
     <string name="receiving">Receiving</string>
     <string name="recv_ok">Received completed</string>

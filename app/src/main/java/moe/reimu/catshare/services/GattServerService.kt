@@ -24,6 +24,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.ServiceInfo
+import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.IBinder
 import android.os.ParcelUuid
@@ -82,11 +83,42 @@ class GattServerService : Service() {
     )
     private var localDeviceStatusBytes = Json.encodeToString(localDeviceInfo).toByteArray()
 
+    private fun isBtEnabled(): Boolean = btManager.adapter?.isEnabled == true
+
+    private fun isWifiEnabled(): Boolean =
+        getSystemService(WifiManager::class.java)?.isWifiEnabled == true
+
+    private fun isRadioReady(): Boolean = isBtEnabled() && isWifiEnabled()
+
+    private fun pauseRadioComponents(clearPeers: Boolean) {
+        advRetryJob?.cancel()
+        stopBleComponents()
+        BleDiscoveryManager.onBluetoothStateChanged(this, false)
+        ServiceState.setReceiverRunning(this, false)
+        if (!AppSettings(this).discoverableEnabled) {
+            stopSelf()
+        }
+    }
+
+    private fun resumeRadioComponentsIfReady() {
+        if (!isRadioReady()) return
+        if (!checkBluetoothPermissions()) {
+            Log.w(TAG, "Missing Bluetooth permissions on radio resume")
+            return
+        }
+        btAdvertiser = btManager.adapter?.bluetoothLeAdvertiser
+        advRetryAttempt = 0
+        stopBleComponents()
+        startAdv()
+        syncBackgroundScan(clearOnDisable = false)
+        ServiceState.setReceiverRunning(this, true)
+    }
+
     private val internalReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
             when (intent.action) {
                 ServiceState.ACTION_QUERY_RECEIVER_STATE -> {
-                    ServiceState.setReceiverRunning(context, true)
+                    ServiceState.setReceiverRunning(context, isRadioReady())
                 }
 
                 ServiceState.ACTION_STOP_SERVICE -> {
@@ -100,7 +132,7 @@ class GattServerService : Service() {
                 ServiceState.ACTION_REFRESH_ADV -> {
                     Log.i(TAG, "Refreshing discovery service (brand/name/MAC)")
                     refreshMacAddressAsync()
-                    if (btManager.adapter?.isEnabled == true) {
+                    if (isRadioReady()) {
                         advRetryJob?.cancel()
                         advRetryAttempt = 0
                         stopBleComponents()
@@ -152,41 +184,46 @@ class GattServerService : Service() {
             if (intent.action != BluetoothAdapter.ACTION_STATE_CHANGED) return
             when (intent.getIntExtra(BluetoothAdapter.EXTRA_STATE, BluetoothAdapter.ERROR)) {
                 BluetoothAdapter.STATE_ON -> {
-                    Log.i(TAG, "Bluetooth turned ON, restarting BLE advertiser and GATT server")
-                    if (!checkBluetoothPermissions()) {
-                        Log.w(TAG, "Missing Bluetooth permissions on STATE_ON")
-                        return
-                    }
-                    btAdvertiser = btManager.adapter?.bluetoothLeAdvertiser
-                    advRetryAttempt = 0
-                    stopBleComponents()
-                    startAdv()
-                    syncBackgroundScan(clearOnDisable = false)
+                    Log.i(TAG, "Bluetooth turned ON, checking Wi-Fi readiness")
+                    resumeRadioComponentsIfReady()
                 }
 
                 BluetoothAdapter.STATE_TURNING_OFF, BluetoothAdapter.STATE_OFF -> {
-                    Log.i(TAG, "Bluetooth turned OFF, stopping BLE components")
-                    advRetryJob?.cancel()
-                    stopBleComponents()
-                    BleDiscoveryManager.onBluetoothStateChanged(this@GattServerService, false)
-                    if (!AppSettings(this@GattServerService).discoverableEnabled) {
-                        stopSelf()
-                    }
+                    Log.i(TAG, "Bluetooth turned OFF, pausing BLE components")
+                    pauseRadioComponents(clearPeers = true)
                 }
             }
         }
     }
     private var btStateReceiverRegistered = false
 
+    private val wifiStateReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            if (intent.action != WifiManager.WIFI_STATE_CHANGED_ACTION) return
+            when (intent.getIntExtra(WifiManager.EXTRA_WIFI_STATE, WifiManager.WIFI_STATE_UNKNOWN)) {
+                WifiManager.WIFI_STATE_ENABLED -> {
+                    Log.i(TAG, "Wi-Fi turned ON, checking Bluetooth readiness")
+                    resumeRadioComponentsIfReady()
+                }
+
+                WifiManager.WIFI_STATE_DISABLING, WifiManager.WIFI_STATE_DISABLED -> {
+                    Log.i(TAG, "Wi-Fi turned OFF, pausing BLE components")
+                    pauseRadioComponents(clearPeers = true)
+                }
+            }
+        }
+    }
+    private var wifiStateReceiverRegistered = false
+
     private fun syncBackgroundScan(clearOnDisable: Boolean) {
         val settings = AppSettings(this)
-        val btEnabled = btManager.adapter?.isEnabled == true
+        val radioReady = isRadioReady()
         val hasPerm = checkBluetoothPermissions()
-        val shouldScan = hasPerm && btEnabled && settings.directShareEnabled && isScreenInteractive && !isPowerSaveMode
+        val shouldScan = hasPerm && radioReady && settings.directShareEnabled && isScreenInteractive && !isPowerSaveMode
         BleDiscoveryManager.setBackgroundScanning(
             this,
             shouldScan,
-            clearOnDisable = clearOnDisable || !settings.directShareEnabled || !btEnabled
+            clearOnDisable = clearOnDisable || !settings.directShareEnabled || !radioReady
         )
     }
 
@@ -398,6 +435,9 @@ class GattServerService : Service() {
         registerReceiver(btStateReceiver, IntentFilter(BluetoothAdapter.ACTION_STATE_CHANGED))
         btStateReceiverRegistered = true
 
+        registerReceiver(wifiStateReceiver, IntentFilter(WifiManager.WIFI_STATE_CHANGED_ACTION))
+        wifiStateReceiverRegistered = true
+
         registerReceiver(screenStateReceiver, IntentFilter().apply {
             addAction(Intent.ACTION_SCREEN_ON)
             addAction(Intent.ACTION_SCREEN_OFF)
@@ -415,15 +455,15 @@ class GattServerService : Service() {
 
         refreshMacAddressAsync()
 
-        if (btAdapter.isEnabled) {
+        if (isRadioReady()) {
             startAdv()
             syncBackgroundScan(clearOnDisable = false)
+            ServiceState.setReceiverRunning(this, true)
         } else {
-            Log.i(TAG, "Waiting for Bluetooth to turn ON (keep-alive enabled)")
+            Log.i(TAG, "Waiting for Bluetooth/Wi-Fi to turn ON (keep-alive enabled)")
             BleDiscoveryManager.onBluetoothStateChanged(this, false)
+            ServiceState.setReceiverRunning(this, false)
         }
-
-        ServiceState.setReceiverRunning(this, true)
     }
 
     private fun refreshMacAddressAsync() {
@@ -621,6 +661,10 @@ class GattServerService : Service() {
         if (btStateReceiverRegistered) {
             runCatching { unregisterReceiver(btStateReceiver) }
             btStateReceiverRegistered = false
+        }
+        if (wifiStateReceiverRegistered) {
+            runCatching { unregisterReceiver(wifiStateReceiver) }
+            wifiStateReceiverRegistered = false
         }
         if (internalReceiverRegistered) {
             runCatching { unregisterReceiver(internalReceiver) }
