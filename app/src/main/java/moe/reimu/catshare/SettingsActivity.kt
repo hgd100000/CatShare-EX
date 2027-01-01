@@ -12,6 +12,7 @@ import android.provider.Settings
 import android.util.Log
 import android.widget.Toast
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.LocalActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -212,10 +213,55 @@ fun SettingsActivityContent() {
         }
     }
 
+    fun trySaveAndFinish() {
+        val nameValue = deviceNameValue.trim()
+        val prevName = settings.deviceName
+        val prevManualMac = settings.manualMacAddress
+        val prevMacMode = settings.macAccessMode
+
+        if (nameValue.isEmpty()) {
+            Toast.makeText(
+                context,
+                R.string.device_name_empty_invalid,
+                Toast.LENGTH_SHORT
+            ).show()
+            return
+        }
+
+        val normalizedManualMac = AppSettings.normalizeMacAddress(manualMacValue)
+        if (manualMacValue.isNotBlank() && normalizedManualMac == null) {
+            Toast.makeText(
+                context,
+                R.string.manual_mac_address_invalid,
+                Toast.LENGTH_SHORT
+            ).show()
+            return
+        }
+
+        settings.deviceName = nameValue
+        val newManualMac = normalizedManualMac ?: ""
+        settings.manualMacAddress = newManualMac
+        settings.macAccessMode = macAccessModeValue
+        RootUtils.clearCache()
+
+        val needRefresh = settings.deviceName != prevName ||
+            newManualMac != prevManualMac ||
+            macAccessModeValue != prevMacMode
+        if (needRefresh) {
+            notifyRefreshAdv()
+        }
+
+        activity?.finish()
+    }
+
+    BackHandler {
+        trySaveAndFinish()
+    }
+
     Scaffold(topBar = {
         TopAppBar(
             navigationIcon = {
-                IconButton(onClick = { activity?.finish() }) {
+                IconButton(onClick = { trySaveAndFinish() }) {
                     Icon(
                         imageVector = Icons.AutoMirrored.Filled.ArrowBack,
                         contentDescription = stringResource(R.string.close)
@@ -224,46 +270,7 @@ fun SettingsActivityContent() {
             },
             title = { Text(text = stringResource(R.string.title_activity_settings)) },
             actions = {
-                IconButton(onClick = {
-                    val nameValue = deviceNameValue.trim()
-                    val prevName = settings.deviceName
-                    val prevManualMac = settings.manualMacAddress
-                    val prevMacMode = settings.macAccessMode
-
-                    if (nameValue.isEmpty()) {
-                        Toast.makeText(
-                            context,
-                            R.string.device_name_empty_invalid,
-                            Toast.LENGTH_SHORT
-                        ).show()
-                        return@IconButton
-                    }
-                    settings.deviceName = nameValue
-
-                    val normalizedManualMac = AppSettings.normalizeMacAddress(manualMacValue)
-                    if (manualMacValue.isNotBlank() && normalizedManualMac == null) {
-                        Toast.makeText(
-                            context,
-                            R.string.manual_mac_address_invalid,
-                            Toast.LENGTH_SHORT
-                        ).show()
-                        return@IconButton
-                    }
-
-                    val newManualMac = normalizedManualMac ?: ""
-                    settings.manualMacAddress = newManualMac
-                    settings.macAccessMode = macAccessModeValue
-                    RootUtils.clearCache()
-
-                    val needRefresh = settings.deviceName != prevName ||
-                        newManualMac != prevManualMac ||
-                        macAccessModeValue != prevMacMode
-                    if (needRefresh) {
-                        notifyRefreshAdv()
-                    }
-
-                    activity?.finish()
-                }) {
+                IconButton(onClick = { trySaveAndFinish() }) {
                     Icon(
                         imageVector = Icons.Outlined.Check,
                         contentDescription = "Save"

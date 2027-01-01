@@ -89,6 +89,13 @@
     <string name="confirm_receive_title">Incoming transfer</string>
     <string name="dismiss_card">Dismiss</string>
     <string name="clear_history">Clear history</string>
+    <string name="history_cleared_toast">History cleared. Saved files remain on your device.</string>
+    <string name="delete_file_confirm_title">Delete file?</string>
+    <string name="delete_file_confirm_desc">This will permanently delete \"%1$s\" from your device. This action cannot be undone.</string>
+    <plurals name="delete_files_confirm_desc">
+        <item quantity="one">This will permanently delete %d file from your device. This action cannot be undone.</item>
+        <item quantity="other">This will permanently delete %d files from your device. This action cannot be undone.</item>
+    </plurals>
     <string name="file_not_found">File not found</string>
     <string name="discoverable_keep_alive_desc">Keep-alive enabled, waiting for transfers</string>
     <string name="root_check_action">Check Root &amp; MAC</string>

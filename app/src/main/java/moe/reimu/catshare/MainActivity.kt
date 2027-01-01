@@ -61,6 +61,7 @@ import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.Nfc
 import androidx.compose.material.icons.rounded.PlayCircleOutline
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ElevatedCard
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -272,6 +273,7 @@ fun MainActivityContent(
     var nfcEnabled by remember { mutableStateOf(settings.nfcEnabled) }
     val nfcSupported = remember(context) { NfcAdapter.getDefaultAdapter(context) != null }
     var resumeTick by remember { mutableIntStateOf(0) }
+    var pendingDeleteCard by remember { mutableStateOf<ReceivedItemCard?>(null) }
 
     LaunchedEffect(intentOverride) {
         if (intentOverride != null) {
@@ -442,7 +444,10 @@ fun MainActivityContent(
                             modifier = Modifier.weight(1f)
                         )
                         TextButton(
-                            onClick = { TransferUiState.clearAllReceivedCards() },
+                            onClick = {
+                                TransferUiState.clearAllReceivedCards()
+                                Toast.makeText(context, R.string.history_cleared_toast, Toast.LENGTH_SHORT).show()
+                            },
                             contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp)
                         ) {
                             Text(
@@ -463,8 +468,7 @@ fun MainActivityContent(
                         onDismiss = { TransferUiState.removeReceivedCard(card.id) },
                         onOpenFiles = { openReceivedFiles(context, it) },
                         onDeleteFiles = {
-                            deleteReceivedFiles(context, it)
-                            TransferUiState.removeReceivedCard(card.id)
+                            pendingDeleteCard = card
                         },
                         onCopyText = { text ->
                             val cm = context.getSystemService(ClipboardManager::class.java)
@@ -497,6 +501,44 @@ fun MainActivityContent(
     val confirmReq = pendingConfirm
     if (confirmReq != null) {
         ConfirmReceiveBottomSheet(request = confirmReq)
+    }
+
+    // Delete file confirmation dialog (MD3)
+    val deleteCard = pendingDeleteCard
+    if (deleteCard != null) {
+        val desc = if (deleteCard.files.size == 1) {
+            stringResource(R.string.delete_file_confirm_desc, deleteCard.files.first().name)
+        } else {
+            context.resources.getQuantityString(
+                R.plurals.delete_files_confirm_desc,
+                deleteCard.files.size,
+                deleteCard.files.size
+            )
+        }
+        AlertDialog(
+            onDismissRequest = { pendingDeleteCard = null },
+            title = { Text(stringResource(R.string.delete_file_confirm_title)) },
+            text = { Text(desc) },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        deleteReceivedFiles(context, deleteCard.files)
+                        TransferUiState.removeReceivedCard(deleteCard.id)
+                        pendingDeleteCard = null
+                    }
+                ) {
+                    Text(
+                        stringResource(R.string.delete),
+                        color = MaterialTheme.colorScheme.error
+                    )
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingDeleteCard = null }) {
+                    Text(stringResource(android.R.string.cancel))
+                }
+            }
+        )
     }
 }
 

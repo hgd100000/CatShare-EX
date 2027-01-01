@@ -85,6 +85,12 @@
     <string name="confirm_receive_title">收到传输请求</string>
     <string name="dismiss_card">移除</string>
     <string name="clear_history">清空历史</string>
+    <string name="history_cleared_toast">已清空接收历史，本地文件已保留</string>
+    <string name="delete_file_confirm_title">删除文件？</string>
+    <string name="delete_file_confirm_desc">将从设备中永久删除「%1$s」，此操作无法撤销。</string>
+    <plurals name="delete_files_confirm_desc">
+        <item quantity="other">将从设备中永久删除这 %d 个文件，此操作无法撤销。</item>
+    </plurals>
     <string name="file_not_found">文件不存在</string>
     <string name="discoverable_keep_alive_desc">常驻后台运行中，等待接收文件</string>
     <string name="root_check_action">检测 Root 与 MAC</string>
