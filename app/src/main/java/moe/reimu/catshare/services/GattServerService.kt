@@ -90,7 +90,7 @@ class GattServerService : Service() {
 
     private fun isRadioReady(): Boolean = isBtEnabled() && isWifiEnabled()
 
-    private fun pauseRadioComponents(clearPeers: Boolean) {
+    private fun pauseRadioComponents() {
         advRetryJob?.cancel()
         stopBleComponents()
         BleDiscoveryManager.onBluetoothStateChanged(this, false)
@@ -190,7 +190,7 @@ class GattServerService : Service() {
 
                 BluetoothAdapter.STATE_TURNING_OFF, BluetoothAdapter.STATE_OFF -> {
                     Log.i(TAG, "Bluetooth turned OFF, pausing BLE components")
-                    pauseRadioComponents(clearPeers = true)
+                    pauseRadioComponents()
                 }
             }
         }
@@ -208,7 +208,7 @@ class GattServerService : Service() {
 
                 WifiManager.WIFI_STATE_DISABLING, WifiManager.WIFI_STATE_DISABLED -> {
                     Log.i(TAG, "Wi-Fi turned OFF, pausing BLE components")
-                    pauseRadioComponents(clearPeers = true)
+                    pauseRadioComponents()
                 }
             }
         }

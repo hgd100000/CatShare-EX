@@ -38,8 +38,6 @@
     <string name="receiving">Receiving</string>
     <string name="recv_ok">Received completed</string>
     <string name="recv_fail">Receiving interrupted</string>
-    <string name="receiver_started">Receiver started</string>
-    <string name="receiver_stopped">Receiver stopped</string>
     <string name="shizuku_available">Shizuku is available</string>
     <string name="shizuku_unavailable">Shizuku unavailable</string>
     <string name="shizuku_desc">Shizuku can be used to obtain your device\'s MAC address</string>
