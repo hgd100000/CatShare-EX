@@ -62,7 +62,7 @@ class AppSettings(private val context: Context) {
         }
 
     var nfcEnabled: Boolean
-        get() = prefs.getBoolean("nfcEnabled", true)
+        get() = prefs.getBoolean("nfcEnabled", false)
         set(value) {
             prefs.edit { putBoolean("nfcEnabled", value) }
         }

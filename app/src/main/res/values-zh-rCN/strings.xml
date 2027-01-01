@@ -119,7 +119,7 @@
     <string name="mac_mode_shizuku">Shizuku 模式</string>
     <string name="mac_mode_root">Root 模式（Magisk / KernelSU / APatch）</string>
     <string name="nfc_share_name">NFC 碰一碰互传</string>
-    <string name="nfc_share_desc">前台或分享弹窗时兼容 OPPO / 一加 碰一碰互传（无官方互传机型支持后台唤起）</string>
+    <string name="nfc_share_desc">前台或分享弹窗时兼容 OPPO / 一加 碰一碰互传（实验性功能，部分机型或系统可能存在兼容问题；无官方互传机型支持后台唤起）</string>
     <string name="nfc_hce_service_desc">CatShare EX NFC 碰一碰互传</string>
     <string name="nfc_hce_aid_group_desc">NFC NDEF AID</string>
     <string name="nfc_send_title">NFC 碰一碰发送</string>

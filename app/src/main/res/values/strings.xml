@@ -124,7 +124,7 @@
     <string name="mac_mode_shizuku">Shizuku</string>
     <string name="mac_mode_root">Root (Magisk / KernelSU / APatch)</string>
     <string name="nfc_share_name">NFC Tap-to-Share</string>
-    <string name="nfc_share_desc">Compatible with OPPO/OnePlus NFC tap-to-share while app or share sheet is open</string>
+    <string name="nfc_share_desc">Compatible with OPPO/OnePlus NFC tap-to-share while app or share sheet is open (experimental; compatibility may vary by device)</string>
     <string name="nfc_hce_service_desc">CatShare EX NFC Tap-to-Share</string>
     <string name="nfc_hce_aid_group_desc">NFC NDEF AID</string>
     <string name="nfc_send_title">NFC Tap-to-Send</string>
