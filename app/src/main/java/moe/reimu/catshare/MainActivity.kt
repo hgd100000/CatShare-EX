@@ -883,7 +883,7 @@ private fun HomeEmptyState(
                     contentDescription = null,
                     tint = if (discoverable) MaterialTheme.colorScheme.onPrimaryContainer
                     else MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(44.dp)
+                    modifier = Modifier.size(48.dp)
                 )
             }
         }
