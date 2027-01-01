@@ -499,20 +499,6 @@ fun ShareActivityContent(
     // - 2+ devices: collapsed shows 1.5 devices (peeking half of 2nd item as swipe-up cue);
     //   expanded fits actual item count (capped at 65% screen height).
     val configuration = LocalConfiguration.current
-    val maxCardWidthDp = minOf(
-        420f,
-        configuration.screenHeightDp * 0.56f * 0.92f
-    ).coerceAtLeast(240f).dp
-    val maxSheetWidthDp = minOf(480f, configuration.screenWidthDp.toFloat()).dp
-    val effectiveCardWidthDp = minOf(
-        (configuration.screenWidthDp - 32).coerceAtLeast(240).toFloat(),
-        maxCardWidthDp.value
-    ).dp
-    val effectiveSheetWidthDp = if (configuration.screenWidthDp > 540) {
-        effectiveCardWidthDp.coerceAtLeast(minOf(maxSheetWidthDp.value, 420f).dp)
-    } else {
-        configuration.screenWidthDp.dp
-    }
     val sheetHeaderDp = 66.dp // handle + title + paddings
     val itemHeightDp = 76.dp
     val itemSpacingDp = 8.dp
@@ -524,6 +510,19 @@ fun ShareActivityContent(
         deviceCount == 1 -> sheetHeaderDp + itemHeightDp + bottomPadDp
         else -> sheetHeaderDp + itemHeightDp * 1.5f + itemSpacingDp + bottomPadDp
     }.coerceAtMost(maxExpandedHeightDp)
+    val availableAboveSheetDp = (configuration.screenHeightDp - collapsedListHeightDp.value - 56f).coerceAtLeast(140f)
+    val maxCardWidthByHeightDp = availableAboveSheetDp * 0.92f
+    val effectiveCardWidthDp = minOf(
+        (configuration.screenWidthDp - 32).coerceAtLeast(160).toFloat(),
+        420f,
+        maxCardWidthByHeightDp
+    ).dp
+    val isWideScreen = configuration.screenWidthDp > 540
+    val effectiveSheetWidthDp = if (isWideScreen) {
+        effectiveCardWidthDp
+    } else {
+        configuration.screenWidthDp.dp
+    }
     val fullExpandedHeightDp = when {
         deviceCount <= 1 -> collapsedListHeightDp
         else -> (sheetHeaderDp + itemHeightDp * deviceCount + itemSpacingDp * (deviceCount - 1) + bottomPadDp)
@@ -687,7 +686,7 @@ fun ShareActivityContent(
             modifier = Modifier
                 .align(Alignment.Center)
                 .padding(horizontal = 16.dp)
-                .padding(bottom = 128.dp)
+                .padding(bottom = collapsedListHeightDp + 16.dp)
                 .widthIn(max = effectiveCardWidthDp)
                 .offset { IntOffset(0, cardOffsetY.value.roundToInt()) }
                 .onGloballyPositioned { coords ->
