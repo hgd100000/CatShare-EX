@@ -4,6 +4,7 @@ import android.app.Activity
 import android.app.Application
 import android.os.Bundle
 import android.util.Log
+import moe.reimu.catshare.nfc.NfcComponentState
 import moe.reimu.catshare.utils.NotificationUtils
 import moe.reimu.catshare.utils.TAG
 import moe.reimu.catshare.utils.TransferUiState
@@ -19,6 +20,7 @@ class MyApplication : Application() {
         instance = this
 
         NotificationUtils.createChannels(this)
+        NfcComponentState.sync(this, AppSettings(this).nfcEnabled)
 
         registerActivityLifecycleCallbacks(object : ActivityLifecycleCallbacks {
             override fun onActivityCreated(activity: Activity, savedInstanceState: Bundle?) {}

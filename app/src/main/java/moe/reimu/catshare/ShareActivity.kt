@@ -145,6 +145,7 @@ class ShareActivity : ComponentActivity() {
     private var prewarmedMac: String? = null
     private var handoffToNfcService = false
     private val prewarmScope = CoroutineScope(Dispatchers.IO + SupervisorJob())
+    private var prewarmJob: kotlinx.coroutines.Job? = null
     private val nfcTapTrigger = mutableStateOf(0)
     private val nfcReadyState = mutableStateOf(false)
 
@@ -288,7 +289,8 @@ class ShareActivity : ComponentActivity() {
     @SuppressLint("MissingPermission")
     private fun startP2pPrewarm(settings: AppSettings, files: List<FileInfo>) {
         if (!checkP2pPermissions()) return
-        prewarmScope.launch {
+        prewarmJob?.cancel()
+        prewarmJob = prewarmScope.launch {
             runCatching {
                 val mgr = getSystemService(WifiP2pManager::class.java) ?: return@runCatching
                 val ch = mgr.initialize(this@ShareActivity, mainLooper, null) ?: return@runCatching
@@ -343,6 +345,8 @@ class ShareActivity : ComponentActivity() {
     @SuppressLint("MissingPermission")
     private fun cleanupPrewarmedGroup() {
         if (handoffToNfcService) return
+        prewarmJob?.cancel()
+        prewarmJob = null
         val hadGroup = prewarmedGroupActive
         prewarmedGroupActive = false
         nfcReadyState.value = false

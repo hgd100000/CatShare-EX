@@ -63,6 +63,7 @@ import androidx.core.content.FileProvider
 import androidx.core.net.toUri
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import kotlinx.coroutines.launch
+import moe.reimu.catshare.nfc.NfcComponentState
 import moe.reimu.catshare.services.GattServerService
 import moe.reimu.catshare.ui.DefaultCard
 import moe.reimu.catshare.ui.theme.CatShareTheme
@@ -368,6 +369,7 @@ fun SettingsActivityContent() {
                             Switch(checked = nfcEnabledValue, onCheckedChange = {
                                 nfcEnabledValue = it
                                 settings.nfcEnabled = it
+                                NfcComponentState.sync(context, it)
                             })
                         }
                     }

@@ -101,11 +101,16 @@
             android:theme="@style/Theme.Transparent" />
         <activity
             android:name=".NfcReceiveOverlayActivity"
-            android:exported="true"
+            android:exported="false"
             android:launchMode="singleInstance"
             android:taskAffinity=""
             android:excludeFromRecents="true"
-            android:theme="@style/Theme.CatShare.BottomSheet">
+            android:theme="@style/Theme.CatShare.BottomSheet" />
+        <activity-alias
+            android:name=".NfcReceiveNdefAlias"
+            android:enabled="false"
+            android:exported="true"
+            android:targetActivity=".NfcReceiveOverlayActivity">
             <intent-filter>
                 <action android:name="android.nfc.action.NDEF_DISCOVERED" />
                 <category android:name="android.intent.category.DEFAULT" />
@@ -118,7 +123,7 @@
                 <category android:name="android.intent.category.DEFAULT" />
                 <data android:mimeType="app/ptctouch" />
             </intent-filter>
-        </activity>
+        </activity-alias>
 
         <service
             android:name=".services.ReceiverTileService"
@@ -162,6 +167,7 @@
             android:foregroundServiceType="dataSync" />
         <service
             android:name=".nfc.transport.OppoNdefHceService"
+            android:enabled="false"
             android:exported="true"
             android:permission="android.permission.BIND_NFC_SERVICE">
             <intent-filter>

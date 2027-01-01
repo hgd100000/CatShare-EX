@@ -320,12 +320,15 @@ class OppoNdefHceService : HostApduService() {
 
     override fun onCreate() {
         super.onCreate()
-        if (btMac == "02:00:00:00:00:00") {
+        if (AppSettings(this).nfcEnabled && btMac == "02:00:00:00:00:00") {
             prepareIdentityAsync(this)
         }
     }
 
     override fun processCommandApdu(commandApdu: ByteArray, extras: Bundle?): ByteArray {
+        if (!AppSettings(this).nfcEnabled) {
+            return SW_FILE_NOT_FOUND
+        }
         val hex = commandApdu.joinToString("") { "%02X".format(it) }
         Log.d(TAG, "HCE APDU: $hex")
         return try {
