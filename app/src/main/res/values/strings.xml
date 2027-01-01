@@ -82,7 +82,7 @@
     <string name="settings_section_diagnostics">Diagnostics</string>
     <string name="home_empty_title">Ready to share</string>
     <string name="home_empty_desc_on">Other devices can send files to you</string>
-    <string name="home_empty_desc_off">Not discoverable right now. Tap to turn on</string>
+    <string name="home_empty_desc_off">Not discoverable right now. Enable it from Quick Settings or Settings</string>
     <string name="home_received_section">Recently received</string>
     <string name="transfer_sending_to">Sending to %1$s</string>
     <string name="transfer_receiving_from">Receiving · %1$s</string>

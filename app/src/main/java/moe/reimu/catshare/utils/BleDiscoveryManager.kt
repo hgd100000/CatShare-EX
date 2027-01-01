@@ -41,7 +41,7 @@ object BleDiscoveryManager {
 
     private const val STALE_TIMEOUT_MS = 45_000L
     private const val PRUNE_INTERVAL_MS = 15_000L
-    private const val BG_REPORT_DELAY_MS = 5_000L
+    private const val BG_REPORT_DELAY_MS = 10_000L
 
     private val scope = CoroutineScope(Dispatchers.Default + SupervisorJob())
     private val lock = Any()
@@ -71,6 +71,9 @@ object BleDiscoveryManager {
 
         override fun onScanResult(callbackType: Int, result: ScanResult) {
             if (processScanResult(result)) {
+                synchronized(lock) {
+                    ensurePruneLoopLocked()
+                }
                 publishSnapshot()
             }
         }
@@ -83,6 +86,9 @@ object BleDiscoveryManager {
                 }
             }
             if (changed) {
+                synchronized(lock) {
+                    ensurePruneLoopLocked()
+                }
                 publishSnapshot()
             }
         }
@@ -290,6 +296,7 @@ object BleDiscoveryManager {
     }
 
     private fun ensurePruneLoopLocked() {
+        if (peers.isEmpty()) return
         if (pruneJob?.isActive == true) return
         pruneJob = scope.launch {
             while (isActive) {
@@ -306,6 +313,12 @@ object BleDiscoveryManager {
                 }
                 if (removed) {
                     publishSnapshot()
+                }
+                if (peers.isEmpty()) {
+                    synchronized(lock) {
+                        pruneJob = null
+                    }
+                    break
                 }
             }
         }

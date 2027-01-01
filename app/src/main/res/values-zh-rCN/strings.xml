@@ -78,7 +78,7 @@
     <string name="settings_section_diagnostics">诊断</string>
     <string name="home_empty_title">准备就绪</string>
     <string name="home_empty_desc_on">其他设备可向您发送文件</string>
-    <string name="home_empty_desc_off">当前不可被发现，点击开启可见性</string>
+    <string name="home_empty_desc_off">当前不可被发现，请在控制中心或设置中开启</string>
     <string name="home_received_section">最近接收</string>
     <string name="transfer_sending_to">正在发送到 %1$s</string>
     <string name="transfer_receiving_from">正在接收 · %1$s</string>

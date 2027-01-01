@@ -480,18 +480,7 @@ fun MainActivityContent(
                 }
             } else if (activeTransfer == null) {
                 item(key = "empty_state") {
-                    HomeEmptyState(
-                        discoverable = discoverableChecked,
-                        onToggleDiscoverable = {
-                            val next = !discoverableChecked
-                            discoverableChecked = next
-                            if (next) {
-                                GattServerService.start(context)
-                            } else {
-                                GattServerService.stop(context)
-                            }
-                        }
-                    )
+                    HomeEmptyState(discoverable = discoverableChecked)
                 }
             }
         }
@@ -874,8 +863,7 @@ private fun ReceivedItemCardContent(
 
 @Composable
 private fun HomeEmptyState(
-    discoverable: Boolean,
-    onToggleDiscoverable: () -> Unit
+    discoverable: Boolean
 ) {
     Column(
         modifier = Modifier
@@ -887,9 +875,7 @@ private fun HomeEmptyState(
             shape = CircleShape,
             color = if (discoverable) MaterialTheme.colorScheme.primaryContainer
             else MaterialTheme.colorScheme.surfaceContainerHighest,
-            modifier = Modifier
-                .size(88.dp)
-                .clickable { onToggleDiscoverable() }
+            modifier = Modifier.size(88.dp)
         ) {
             Box(contentAlignment = Alignment.Center) {
                 Icon(
@@ -914,10 +900,7 @@ private fun HomeEmptyState(
             ),
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier
-                .clip(RoundedCornerShape(12.dp))
-                .clickable { onToggleDiscoverable() }
-                .padding(horizontal = 12.dp, vertical = 4.dp)
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
         )
     }
 }

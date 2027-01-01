@@ -122,19 +122,30 @@ class GattServerService : Service() {
             when (intent.action) {
                 Intent.ACTION_SCREEN_ON -> {
                     isScreenInteractive = true
-                    Log.d(TAG, "Screen ON: syncing background BLE discovery")
+                    Log.d(TAG, "Screen ON: restoring BLE advertising interval & syncing discovery")
+                    updateAdvertisingInterval()
                     syncBackgroundScan(clearOnDisable = false)
                 }
 
                 Intent.ACTION_SCREEN_OFF -> {
                     isScreenInteractive = false
-                    Log.d(TAG, "Screen OFF: pausing background BLE discovery")
+                    Log.d(TAG, "Screen OFF: lowering BLE advertising interval & pausing discovery")
+                    updateAdvertisingInterval()
+                    syncBackgroundScan(clearOnDisable = false)
+                }
+
+                PowerManager.ACTION_POWER_SAVE_MODE_CHANGED -> {
+                    isPowerSaveMode = getSystemService(PowerManager::class.java)?.isPowerSaveMode ?: false
+                    Log.d(TAG, "Power save mode changed: $isPowerSaveMode")
+                    updateAdvertisingInterval()
                     syncBackgroundScan(clearOnDisable = false)
                 }
             }
         }
     }
     private var screenStateReceiverRegistered = false
+    private var isPowerSaveMode = false
+    private var primaryAdvSet: AdvertisingSet? = null
 
     private val btStateReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
@@ -171,7 +182,7 @@ class GattServerService : Service() {
         val settings = AppSettings(this)
         val btEnabled = btManager.adapter?.isEnabled == true
         val hasPerm = checkBluetoothPermissions()
-        val shouldScan = hasPerm && btEnabled && settings.directShareEnabled && isScreenInteractive
+        val shouldScan = hasPerm && btEnabled && settings.directShareEnabled && isScreenInteractive && !isPowerSaveMode
         BleDiscoveryManager.setBackgroundScanning(
             this,
             shouldScan,
@@ -185,18 +196,23 @@ class GattServerService : Service() {
         ) {
             if (status == ADVERTISE_SUCCESS) {
                 if (isPrimary) {
+                    primaryAdvSet = advertisingSet
                     advRetryAttempt = 0
                 }
-                Log.i(TAG, "BLE advertising [$label] started (txPower=$txPower)")
+                Log.i(TAG, "BLE advertising [$label] started (txPower=$txPower, interval=${desiredAdvInterval()})")
             } else {
                 Log.e(TAG, "Advertising [$label] failed with status=$status")
                 if (isPrimary) {
+                    primaryAdvSet = null
                     scheduleAdvRetry()
                 }
             }
         }
 
         override fun onAdvertisingSetStopped(advertisingSet: AdvertisingSet?) {
+            if (isPrimary && primaryAdvSet === advertisingSet) {
+                primaryAdvSet = null
+            }
             Log.w(TAG, "BLE advertising [$label] stopped (intentional=$intentionalAdvStop)")
             if (!intentionalAdvStop && isPrimary && btManager.adapter?.isEnabled == true) {
                 scheduleAdvRetry()
@@ -375,7 +391,9 @@ class GattServerService : Service() {
             return
         }
 
-        isScreenInteractive = getSystemService(PowerManager::class.java)?.isInteractive ?: true
+        val pm = getSystemService(PowerManager::class.java)
+        isScreenInteractive = pm?.isInteractive ?: true
+        isPowerSaveMode = pm?.isPowerSaveMode ?: false
 
         registerReceiver(btStateReceiver, IntentFilter(BluetoothAdapter.ACTION_STATE_CHANGED))
         btStateReceiverRegistered = true
@@ -383,6 +401,7 @@ class GattServerService : Service() {
         registerReceiver(screenStateReceiver, IntentFilter().apply {
             addAction(Intent.ACTION_SCREEN_ON)
             addAction(Intent.ACTION_SCREEN_OFF)
+            addAction(PowerManager.ACTION_POWER_SAVE_MODE_CHANGED)
         })
         screenStateReceiverRegistered = true
 
@@ -483,13 +502,7 @@ class GattServerService : Service() {
 
         Log.i(TAG, "Starting BLE advertising: brandId=0x$brandHex ($brandId)")
 
-        val primaryParams = AdvertisingSetParameters.Builder().apply {
-            setLegacyMode(true)
-            setConnectable(true)
-            setScannable(true)
-            setInterval(AdvertisingSetParameters.INTERVAL_MEDIUM)
-            setTxPowerLevel(AdvertisingSetParameters.TX_POWER_MEDIUM)
-        }.build()
+        val primaryParams = buildAdvParameters()
 
         val primaryAdvData = AdvertiseData.Builder().apply {
             addServiceUuid(ParcelUuid(BleUtils.ADV_SERVICE_UUID))
@@ -548,9 +561,37 @@ class GattServerService : Service() {
         return svc
     }
 
+    private fun desiredAdvInterval(): Int = if (isScreenInteractive && !isPowerSaveMode) {
+        AdvertisingSetParameters.INTERVAL_MEDIUM
+    } else {
+        AdvertisingSetParameters.INTERVAL_LOW
+    }
+
+    private fun buildAdvParameters(): AdvertisingSetParameters =
+        AdvertisingSetParameters.Builder().apply {
+            setLegacyMode(true)
+            setConnectable(true)
+            setScannable(true)
+            setInterval(desiredAdvInterval())
+            setTxPowerLevel(AdvertisingSetParameters.TX_POWER_MEDIUM)
+        }.build()
+
+    @SuppressLint("MissingPermission")
+    private fun updateAdvertisingInterval() {
+        val advSet = primaryAdvSet ?: return
+        if (!checkBluetoothPermissions()) return
+        runCatching {
+            advSet.setAdvertisingParameters(buildAdvParameters())
+            Log.d(TAG, "Updated BLE advertising interval to ${desiredAdvInterval()}")
+        }.onFailure {
+            Log.w(TAG, "Failed to update BLE advertising interval: ${it.message}")
+        }
+    }
+
     @SuppressLint("MissingPermission")
     private fun stopBleComponents() {
         intentionalAdvStop = true
+        primaryAdvSet = null
         for (cb in activeAdvCallbacks) {
             try {
                 btAdvertiser?.stopAdvertisingSet(cb)
