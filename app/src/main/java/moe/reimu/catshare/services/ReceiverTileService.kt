@@ -89,7 +89,7 @@ class ReceiverTileService : TileService() {
     private fun setState(enabled: Boolean) {
         qsTile?.apply {
             state = if (enabled) Tile.STATE_ACTIVE else Tile.STATE_INACTIVE
-            label = getString(R.string.app_name)
+            label = getString(R.string.tile_label)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 subtitle = getString(if (enabled) R.string.tile_state_on else R.string.tile_state_off)
             }
