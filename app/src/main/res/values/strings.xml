@@ -28,6 +28,8 @@
     </plurals>
     <string name="stop">Stop</string>
     <string name="noti_receiver_title">CatShare EX Receiver Service</string>
+    <string name="tile_state_on">Discoverable</string>
+    <string name="tile_state_off">Off</string>
     <string name="bluetooth_disabled">Bluetooth is disabled or unavailable</string>
     <string name="receiving">Receiving</string>
     <string name="recv_ok">Received completed</string>

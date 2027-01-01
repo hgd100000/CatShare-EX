@@ -469,7 +469,7 @@ class GattServerService : Service() {
 
         val keepAlive = AppSettings(this).discoverableEnabled
         return NotificationCompat.Builder(this, NotificationUtils.RECEIVER_FG_CHAN_ID)
-            .setSmallIcon(R.drawable.ic_bluetooth_searching)
+            .setSmallIcon(R.drawable.ic_catshare_mono)
             .setContentTitle(getString(R.string.noti_receiver_title))
             .setContentText(
                 getString(

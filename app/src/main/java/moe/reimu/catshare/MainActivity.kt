@@ -879,11 +879,11 @@ private fun HomeEmptyState(
         ) {
             Box(contentAlignment = Alignment.Center) {
                 Icon(
-                    imageVector = ImageVector.vectorResource(R.drawable.ic_bluetooth_searching),
+                    imageVector = ImageVector.vectorResource(R.drawable.ic_catshare_mono),
                     contentDescription = null,
                     tint = if (discoverable) MaterialTheme.colorScheme.onPrimaryContainer
                     else MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(40.dp)
+                    modifier = Modifier.size(44.dp)
                 )
             }
         }
